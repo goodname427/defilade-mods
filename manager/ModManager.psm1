@@ -349,17 +349,26 @@ function Remove-DefiladeMod([string]$GamePath,[string]$Id,[int]$MenuGamePid = 0)
     } $MenuGamePid
 }
 
-function Install-ManagerFolder([string]$Source, $Manifest, [string]$GamePath) {
+function Install-ManagerFolder([string]$Source, $Manifest, [string]$GamePath, [int]$MenuGamePid = 0) {
     if ($Manifest.kind -ne 'manager' -or $Manifest.id -ne $script:ManagerId) { throw 'This is not a Mod Manager package.' }
     $payload = Join-Path $Source 'payload'
     if (@($Manifest.files.PSObject.Properties).Count -ne $script:ManagerFiles.Count) { throw 'Unexpected manager payload.' }
     foreach ($file in $script:ManagerFiles) {
         if (-not [IO.File]::Exists((Join-Path $payload $file))) { throw "Manager file is missing: $file" }
     }
+    $packageConfig = Get-Text (Join-Path $payload 'version.json') | ConvertFrom-Json
+    if ($packageConfig.version -cne $Manifest.version) { throw 'The manager package version does not match its version file.' }
     Use-Game $GamePath {
         param($game,$mods,$state)
         $target = Join-Path $mods $script:ManagerId
         Assert-SafeDirectory $target
+        if ($MenuGamePid) {
+            $instance = Get-Process -Id $MenuGamePid -ErrorAction SilentlyContinue
+            if (-not $instance -or $instance.Path -ne (Join-Path $game 'Defilade.exe')) { throw 'Keep the game open until the manager update is installed.' }
+            $installedConfig = Get-Text (Join-Path $target 'version.json') | ConvertFrom-Json
+            if ([version]$Manifest.version -le [version]$installedConfig.version) { throw 'This manager update is already installed.' }
+            if ($packageConfig.repository -cne $installedConfig.repository) { throw 'An in-game update cannot change the manager repository.' }
+        }
         $stage = New-WorkFolder $state
         $previous = Join-Path $stage 'previous'
         $incoming = Join-Path $stage 'incoming'
@@ -368,6 +377,7 @@ function Install-ManagerFolder([string]$Source, $Manifest, [string]$GamePath) {
         $installed = $false
         $installedSupport = @()
         $support = @()
+        $removeStage = $false
         try {
             foreach ($file in $script:ManagerFiles) { [IO.File]::Copy((Join-Path $payload $file),(Join-Path $incoming $file)) }
             foreach ($file in $script:BootstrapFiles.Keys) {
@@ -391,14 +401,18 @@ function Install-ManagerFolder([string]$Source, $Manifest, [string]$GamePath) {
                 [IO.File]::Move((Join-Path $stage $file),(Join-Path $game $file))
                 $installedSupport += $file
             }
+            $removeStage = $true
         } catch {
             foreach ($file in $installedSupport) { [IO.File]::Delete((Join-Path $game $file)) }
             if ($installed) { [IO.Directory]::Move($target,$incoming) }
             if ($saved -and -not [IO.Directory]::Exists($target)) { [IO.Directory]::Move($previous,$target) }
+            $removeStage = $true
             throw
-        } finally { Remove-WorkFolder $state $stage }
+        } finally {
+            if ($removeStage) { Remove-WorkFolder $state $stage }
+        }
         $target
-    }
+    } $MenuGamePid
 }
 
 function Remove-DefiladeManager([string]$GamePath) {
@@ -481,19 +495,22 @@ function Remove-DefiladeManager([string]$GamePath) {
     }
 }
 
-function Install-DefiladePackage([string]$Archive, [string]$GamePath, [string]$ExpectedId, [string]$ExpectedVersion, [switch]$ModsOnly) {
+function Install-DefiladePackage([string]$Archive, [string]$GamePath, [string]$ExpectedId, [string]$ExpectedVersion, [switch]$ModsOnly, [int]$MenuGamePid = 0, $Progress = $null) {
     $root = Join-Path ([IO.Path]::GetTempPath().TrimEnd('\')) 'DefiladeModManager-downloads'
     Assert-SafeDirectory $root
     $stage = New-WorkFolder $root
     try {
+        Write-TransferProgress $Progress 'unpacking'
         Expand-VerifiedZip $Archive $stage
         $manifest = Read-Manifest $stage
         if (($ExpectedId -and $manifest.id -cne $ExpectedId) -or ($ExpectedVersion -and $manifest.version -cne $ExpectedVersion)) {
             throw 'Downloaded package identity does not match the selected release.'
         }
+        if ($MenuGamePid -and $manifest.kind -ne 'manager') { throw 'The manager updater only accepts manager packages.' }
         if ($manifest.kind -eq 'manager') {
             if ($ModsOnly) { throw 'Run the external manager update script.' }
-            Install-ManagerFolder $stage $manifest $GamePath
+            Write-TransferProgress $Progress 'installing'
+            Install-ManagerFolder $stage $manifest $GamePath $MenuGamePid
         }
         else { Install-ModFolder $GamePath $stage $manifest }
     } finally { Remove-WorkFolder $root $stage }
@@ -740,9 +757,10 @@ function Install-DefiladeBatch([string]$GamePath, $Assets, $Archives, [int]$Menu
     } finally { Remove-WorkFolder $root $stage }
 }
 
-function Install-DefiladeRelease($Asset,[string]$GamePath,[switch]$DownloadOnly,$Progress = $null) {
+function Install-DefiladeRelease($Asset,[string]$GamePath,[switch]$DownloadOnly,$Progress = $null,[int]$MenuGamePid = 0) {
     Validate-Id $Asset.id
     if ($Asset.version -cnotmatch '^\d+\.\d+\.\d+$' -or $Asset.digest -notmatch '^[a-f0-9]{64}$' -or [long]$Asset.asset_id -le 0) { throw 'Invalid release selection.' }
+    if ($MenuGamePid -and ($DownloadOnly -or $Asset.id -ne $script:ManagerId)) { throw 'This entry point only installs manager updates.' }
     if (-not $DownloadOnly) {
         if ($Asset.id -eq $script:ManagerId) {
             $localVersion = Join-Path (Get-DefiladePath $GamePath) 'mods/defilade_manager/version.json'
@@ -767,7 +785,7 @@ function Install-DefiladeRelease($Asset,[string]$GamePath,[switch]$DownloadOnly,
             $destination = Join-Path $path "$($Asset.id)--$($Asset.version).zip"
             [IO.File]::Copy($archive,$destination,$true)
             $destination
-        } else { Install-DefiladePackage $archive $GamePath $Asset.id $Asset.version }
+        } else { Install-DefiladePackage $archive $GamePath $Asset.id $Asset.version -MenuGamePid $MenuGamePid -Progress $Progress }
     } finally { Remove-WorkFolder $root $stage }
 }
 

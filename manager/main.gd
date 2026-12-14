@@ -8,6 +8,10 @@ var _local: ItemList
 var _remote: ItemList
 var _status: Label
 var _update: Label
+var _manager_update_button: Button
+var _manager_available_version := ""
+var _manager_written_version := ""
+var _version_pending := false
 var _search: LineEdit
 var _repo: LineEdit
 var _catalog_count: Label
@@ -102,10 +106,14 @@ func _build_ui() -> void:
 	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	heading.add_child(title)
 	_button(heading, "关闭", _panel.hide)
+	var updates := HBoxContainer.new()
+	body.add_child(updates)
 	_update = Label.new()
 	_update.add_theme_color_override("font_color", ACCENT)
 	_update.text = "管理器 %s" % _config.version
-	body.add_child(_update)
+	_update.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	updates.add_child(_update)
+	_manager_update_button = _button(updates, "检查管理器更新", _manager_update_pressed)
 	var tabs := TabContainer.new()
 	tabs.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	body.add_child(tabs)
@@ -208,8 +216,9 @@ func _button(parent: Control, title: String, action: Callable) -> Button:
 
 func _open() -> void:
 	_panel.show()
-	_refresh_local()
-	_refresh_catalog()
+	if _manager_written_version.is_empty():
+		_refresh_local()
+		_refresh_catalog()
 
 
 func _process(delta: float) -> void:
@@ -226,7 +235,7 @@ func _process(delta: float) -> void:
 		_panel.hide()
 	elif not _polled_once:
 		_polled_once = true
-		_request("version", {"action": "search", "query": "defilade_manager"})
+		_check_manager_version()
 	for id: String in _requests.keys():
 		var record: Array = _requests[id]
 		var running := OS.is_process_running(record[3])
@@ -248,8 +257,36 @@ func _process(delta: float) -> void:
 				DirAccess.remove_absolute(progress_path)
 			_requests.erase(id)
 			_complete(record[0], {"ok": false, "error": "模组管理脚本未返回结果。"}, record[4])
-		elif record[0] in ["apply", "download"]:
+		elif record[0] in ["apply", "download", "manager-update"]:
 			_update_operation_progress(progress_path)
+
+
+func _manager_update_pressed() -> void:
+	if _busy or _version_pending or not _manager_written_version.is_empty():
+		return
+	if _manager_available_version.is_empty():
+		_check_manager_version(true)
+	else:
+		_start_operation({"action": "update-manager", "version": _manager_available_version})
+
+
+func _check_manager_version(manual := false) -> void:
+	if _version_pending or not _manager_written_version.is_empty():
+		return
+	_version_pending = _request("version", {"action": "search", "query": "defilade_manager"}, "manual" if manual else "")
+	_update_manager_button()
+
+
+func _update_manager_button() -> void:
+	_manager_update_button.disabled = _busy or _version_pending or not _manager_written_version.is_empty()
+	if not _manager_written_version.is_empty():
+		_manager_update_button.text = "重启后生效"
+	elif _version_pending:
+		_manager_update_button.text = "正在检查…"
+	elif not _manager_available_version.is_empty():
+		_manager_update_button.text = "更新管理器"
+	else:
+		_manager_update_button.text = "检查管理器更新"
 
 
 func _refresh_local() -> void:
@@ -257,7 +294,7 @@ func _refresh_local() -> void:
 
 
 func _refresh_catalog() -> void:
-	if _catalog_pending:
+	if _catalog_pending or not _manager_written_version.is_empty():
 		return
 	var repository := _repo.text.strip_edges()
 	if _catalog_repository != repository:
@@ -320,7 +357,7 @@ func _update_catalog_details() -> void:
 	for item: Dictionary in items:
 		available = available and int(item.get("asset_id", 0)) > 0
 	for button: Button in _remote_buttons:
-		button.disabled = _busy or not available
+		button.disabled = _busy or not available or not _manager_written_version.is_empty()
 	if items.size() > 1:
 		_details.text = "已选 %d 个模组。单选可查看作者、版本和说明。" % items.size()
 	elif items.is_empty():
@@ -340,7 +377,7 @@ func _update_catalog_details() -> void:
 		var title: String = info.get("title", item.get("title", item.id))
 		var description: String = info.get("description", item.get("description", ""))
 		if not key.is_empty() and not _descriptions.has(key):
-			if not _info_requests.has(key) and not _info_failed.has(key):
+			if _manager_written_version.is_empty() and not _info_requests.has(key) and not _info_failed.has(key):
 				if _request("info", {"action": "info", "asset": item}, key):
 					_info_requests[key] = true
 				else:
@@ -379,7 +416,7 @@ func _select_all(list: ItemList) -> void:
 
 
 func _update_local_buttons() -> void:
-	var disabled := _busy or _local.get_selected_items().is_empty()
+	var disabled := _busy or _local.get_selected_items().is_empty() or not _manager_written_version.is_empty()
 	for button: Button in _local_buttons:
 		button.disabled = disabled
 
@@ -397,10 +434,13 @@ func _remote_action(download: bool) -> void:
 
 
 func _choose_archive() -> void:
-	_picker.popup_centered_ratio(0.7)
+	if _manager_written_version.is_empty():
+		_picker.popup_centered_ratio(0.7)
 
 
 func _request(kind: String, task: Dictionary, context := "") -> bool:
+	if not _manager_written_version.is_empty():
+		return false
 	_sequence += 1
 	var id := str(_sequence)
 	var input := _work.path_join(id + ".request.json")
@@ -419,6 +459,9 @@ func _request(kind: String, task: Dictionary, context := "") -> bool:
 func _start_operation(task: Dictionary) -> void:
 	if _busy:
 		return
+	if not _manager_written_version.is_empty():
+		_status.text = "新版管理器已安装。重新启动游戏后继续管理模组。"
+		return
 	var network := load("res://scripts/core/net.gd") as Script
 	if task.action != "download":
 		var game := get_tree().current_scene
@@ -428,7 +471,11 @@ func _start_operation(task: Dictionary) -> void:
 		if network != null and int(network.get("role")) != int(network.get_script_constant_map().Role.OFF):
 			_status.text = "退出联机房间后再修改模组。"
 			return
-	if not _request("download" if task.action == "download" else "apply", task):
+	var kind := "apply"
+	match task.action:
+		"download": kind = "download"
+		"update-manager": kind = "manager-update"
+	if not _request(kind, task):
 		return
 	_busy = true
 	_quit_enabled = get_tree().auto_accept_quit
@@ -437,13 +484,16 @@ func _start_operation(task: Dictionary) -> void:
 	_progress_raw = ""
 	_progress_updated_at = Time.get_ticks_msec()
 	_operation_title.text = "正在处理模组"
-	if task.action in ["download", "release"] and task.assets.size() == 1:
+	if kind == "manager-update":
+		_operation_title.text = "正在更新管理器"
+	elif task.action in ["download", "release"] and task.assets.size() == 1:
 		var item: Dictionary = task.assets[0]
 		_operation_title.text = item.get("title", item.id)
 	_operation_bar.indeterminate = true
 	_operation_bar.value = 0
-	_operation_status.text = "正在启动下载…" if task.action in ["download", "release"] else "正在准备操作…"
+	_operation_status.text = "正在确认 GitHub 版本…" if kind == "manager-update" else "正在准备操作…"
 	_operation.popup_centered(Vector2i(450, 126))
+	_update_manager_button()
 	_update_local_buttons()
 	_update_catalog_details()
 
@@ -515,12 +565,42 @@ func _write_json(path: String, value: Dictionary) -> bool:
 
 
 func _complete(kind: String, response: Dictionary, context := "") -> void:
-	if kind == "apply" or kind == "download":
+	if not _manager_written_version.is_empty():
+		return
+	if kind in ["apply", "download", "manager-update"]:
 		_busy = false
 		_operation.hide()
 		get_tree().auto_accept_quit = _quit_enabled
+		if kind == "manager-update":
+			_manager_available_version = ""
+			_entry.text = "模组管理"
+			_update.text = "管理器 %s" % _config.version
+			if response.ok:
+				_manager_written_version = str(response.data.version)
+				_entry.text = "模组管理 · 待重启"
+				_update.text = "管理器 %s 已安装" % _manager_written_version
+		_update_manager_button()
 		_update_local_buttons()
 		_update_catalog_details()
+	if kind == "version":
+		_version_pending = false
+		if response.ok:
+			_manager_available_version = ""
+			for row: Dictionary in response.data:
+				if row.id == "defilade_manager" and _newer(row.version, _config.version):
+					_manager_available_version = str(row.version)
+					break
+			_update.text = "管理器 %s" % _config.version
+			_entry.text = "模组管理"
+			if not _manager_available_version.is_empty():
+				_update.text += " · 可更新至 %s" % _manager_available_version
+				_entry.text = "模组管理 · 有更新"
+			elif context == "manual":
+				_status.text = "管理器已是最新版。"
+		elif context == "manual":
+			_status.text = "检查管理器更新失败：%s" % str(response.error).left(230)
+		_update_manager_button()
+		return
 	if kind == "info":
 		_info_requests.erase(context)
 		if response.ok:
@@ -532,8 +612,7 @@ func _complete(kind: String, response: Dictionary, context := "") -> void:
 	if not response.ok:
 		if kind == "remote":
 			_finish_catalog_refresh()
-		if kind != "version":
-			_status.text = String(response.error).left(300)
+		_status.text = String(response.error).left(300)
 		return
 	var data: Variant = response.data
 	match kind:
@@ -563,11 +642,8 @@ func _complete(kind: String, response: Dictionary, context := "") -> void:
 			_write_json(_catalog_cache_path(), {"rows": _catalog})
 			_catalog_synced = true
 			_finish_catalog_refresh()
-		"version":
-			for row: Dictionary in data:
-				if row.id == "defilade_manager" and _newer(row.version, _config.version):
-					_update.text = "管理器 %s 可用。退出游戏后运行 Update Manager.cmd。" % row.version
-					_entry.text = "模组管理 · 有更新"
+		"manager-update":
+			_status.text = "管理器 %s 已安装。退出并重新启动游戏后生效。" % _manager_written_version
 		"download":
 			var failed: Array = data.filter(func(row: Dictionary): return not row.ok)
 			_status.text = "已下载并校验 %d 个模组。" % (data.size() - failed.size())

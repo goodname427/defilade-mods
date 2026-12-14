@@ -80,12 +80,20 @@ try {
                 catch { @{ id=$asset.id; ok=$false; error=$_.Exception.Message } }
             })
         }
-        { $_ -in 'enable','disable','remove','archive','release' } {
+        { $_ -in 'enable','disable','remove','archive','release','update-manager' } {
             if ($GamePid) {
                 $running = Get-Process -Id $GamePid -ErrorAction SilentlyContinue
                 if (-not $running -or $running.Path -ne (Join-Path $game 'Defilade.exe')) { throw 'The menu instance is no longer running.' }
             }
-            Apply-Selection $task
+            if ($task.action -eq 'update-manager') {
+                if (-not $GamePid) { throw 'Start this update from the in-game manager.' }
+                $asset = Search-DefiladeReleases $config.repository 'defilade_manager' | Where-Object id -ceq 'defilade_manager' | Select-Object -First 1
+                if (-not $asset -or $asset.version -ne $task.version) { throw 'The available manager version changed. Check for updates again.' }
+                if ([version]$asset.version -le [version]$config.version) { throw 'This manager update is already installed.' }
+                $progress = @{ path="$Reply.progress.json"; index=1; count=1; title=$asset.title; size=$asset.size }
+                [void](Install-DefiladeRelease $asset $game -Progress $progress -MenuGamePid $GamePid)
+                @{ version=$asset.version }
+            } else { Apply-Selection $task }
         }
         default { throw 'Unknown mod manager operation.' }
     }
