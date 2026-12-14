@@ -77,9 +77,14 @@ func _build_ui() -> void:
 	_root.add_child(_panel)
 	_panel.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	_root.resized.connect(_layout_page)
+	var scroll := ScrollContainer.new()
+	scroll.follow_focus = true
+	_panel.add_child(scroll)
 	var body := VBoxContainer.new()
+	body.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	body.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	body.add_theme_constant_override("separation", 9)
-	_panel.add_child(body)
+	scroll.add_child(body)
 	var heading := HBoxContainer.new()
 	body.add_child(heading)
 	var title: Label = _menu_style.call("heading", "模组管理") if _menu_style != null else Label.new()
@@ -102,7 +107,7 @@ func _build_ui() -> void:
 	var remote := VBoxContainer.new()
 	remote.name = "全部模组"
 	tabs.add_child(remote)
-	var criteria := HBoxContainer.new()
+	var criteria := HFlowContainer.new()
 	remote.add_child(criteria)
 	_repo = LineEdit.new()
 	_repo.text = _config.repository
@@ -120,12 +125,13 @@ func _build_ui() -> void:
 	_remote = ItemList.new()
 	_remote.select_mode = ItemList.SELECT_MULTI
 	_remote.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_remote.custom_minimum_size.y = 135.0
 	_remote.multi_selected.connect(func(_index: int, _selected_now: bool): _update_catalog_details())
 	remote.add_child(_remote)
 	_details = RichTextLabel.new()
 	_details.custom_minimum_size.y = 90
 	remote.add_child(_details)
-	var remote_actions := HBoxContainer.new()
+	var remote_actions := HFlowContainer.new()
 	remote.add_child(remote_actions)
 	_button(remote_actions, "全选结果", _select_all.bind(_remote))
 	_remote_buttons.append(_button(remote_actions, "仅下载", _remote_action.bind(true)))
@@ -136,9 +142,10 @@ func _build_ui() -> void:
 	_local = ItemList.new()
 	_local.select_mode = ItemList.SELECT_MULTI
 	_local.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_local.custom_minimum_size.y = 135.0
 	_local.multi_selected.connect(func(_index: int, _selected_now: bool): _update_local_buttons())
 	local.add_child(_local)
-	var local_actions := HBoxContainer.new()
+	var local_actions := HFlowContainer.new()
 	local.add_child(local_actions)
 	_button(local_actions, "刷新", _refresh_local)
 	_button(local_actions, "全选", _select_all.bind(_local))
@@ -216,7 +223,8 @@ func _close() -> void:
 
 func _layout_page() -> void:
 	var home := _menu.get("_main_page") as Control if is_instance_valid(_menu) else null
-	var origin := home.position if is_instance_valid(home) else Vector2(32.0, 120.0)
+	var origin := home.get_global_rect().position if is_instance_valid(home) else Vector2(32.0, 120.0)
+	origin.y = minf(origin.y, _root.size.y * 0.36)
 	_panel.offset_left = origin.x
 	_panel.offset_top = origin.y
 	_panel.offset_right = -maxf(24.0, _root.size.x - origin.x - 940.0)
