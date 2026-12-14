@@ -222,15 +222,38 @@ function Get-DefiladeMods([string]$GamePath) {
     }
 }
 
-function Install-ModFolder([string]$GamePath, [string]$Source, $Manifest, [int]$MenuGamePid = 0, [switch]$BuildChecked) {
+function Get-ReleaseSkipReason([string]$Game, $Receipt, [version]$ReleaseVersion) {
+    $installedVersion = $null
+    if (-not $Receipt -or -not [version]::TryParse([string]$Receipt.version, [ref]$installedVersion)) { return '' }
+    if ($installedVersion -gt $ReleaseVersion) { return 'newer' }
+    if ($installedVersion -lt $ReleaseVersion -or -not $Receipt.files) { return '' }
+    $directories = @{}
+    foreach ($folder in $Receipt.folders) {
+        $directory = Get-ModDirectory $Game $folder
+        if (-not [IO.Directory]::Exists($directory)) { return '' }
+        $directories[$folder] = $directory
+    }
+    # A receipt alone does not establish that a same-version installation can be skipped.
+    foreach ($file in $Receipt.files.PSObject.Properties) {
+        $folder, $relative = $file.Name -split '/', 2
+        if (-not $directories.ContainsKey($folder) -or -not [IO.File]::Exists((Get-SafeChild $directories[$folder] $relative))) { return '' }
+    }
+    'current'
+}
+
+function Install-ModFolder([string]$GamePath, [string]$Source, $Manifest, [int]$MenuGamePid = 0, [switch]$BuildChecked, [switch]$FromRelease) {
     Use-Game $GamePath {
         param($game,$mods,$state)
+        $receipts = @(Read-Receipts $game)
+        $existing = $receipts | Where-Object id -eq $Manifest.id | Select-Object -First 1
+        if ($FromRelease) {
+            $reason = Get-ReleaseSkipReason $game $existing $Manifest.version
+            if ($reason) { return @{ skipped=$reason } }
+        }
         if (-not $BuildChecked -and $Manifest.game_sha256 -and (Get-Hash (Join-Path $game 'Defilade.pck')) -ne $Manifest.game_sha256) { throw 'This mod package targets another Defilade build.' }
         foreach ($id in $Manifest.requires) {
             if (-not [IO.Directory]::Exists((Get-ModDirectory $game $id))) { throw "Install dependency first: $id" }
         }
-        $receipts = @(Read-Receipts $game)
-        $existing = $receipts | Where-Object id -eq $Manifest.id | Select-Object -First 1
         $owners = @{}
         foreach ($receipt in $receipts) { foreach ($folder in $receipt.folders) { $owners[$folder] = $receipt.id } }
         foreach ($folder in @($Manifest.folders) + @($existing.folders) | Where-Object { $_ } | Select-Object -Unique) {
@@ -650,24 +673,45 @@ function Get-DefiladeReleaseInfo($Asset) {
     } finally { [IO.File]::Delete($path) }
 }
 
+function Assert-ReleaseSelection($Asset) {
+    Validate-Id $Asset.id
+    if ($Asset.version -cnotmatch '^\d+\.\d+\.\d+$' -or $Asset.digest -notmatch '^[a-f0-9]{64}$' -or [long]$Asset.asset_id -le 0) { throw 'Invalid release selection.' }
+    [void][version]$Asset.version
+}
+
 function Install-DefiladeBatch([string]$GamePath, $Assets, $Archives, [int]$MenuGamePid, [string]$ProgressPath) {
     $game = Get-DefiladePath $GamePath
+    $receipts = @{}
+    $ids = @{}
+    $skipped = [Collections.Generic.List[object]]::new()
+    foreach ($receipt in Read-Receipts $game) { $receipts[$receipt.id] = $receipt }
+    $entries = @(
+        foreach ($asset in $Assets) {
+            Assert-ReleaseSelection $asset
+            if ($ids.ContainsKey($asset.id)) { throw "Selected more than one version of $($asset.id)." }
+            $ids[$asset.id] = $true
+            $reason = Get-ReleaseSkipReason $game $receipts[$asset.id] $asset.version
+            if ($reason) { $skipped.Add(@{ id=$asset.id; ok=$true; skipped=$reason }) }
+            else { $asset }
+        }
+        $Archives | Where-Object { $_ }
+    )
+    $skipped
+    if (-not $entries.Count) { return }
     $root = Join-Path $game '.defilade-mod-manager'
     Assert-SafeDirectory $root
     [void][IO.Directory]::CreateDirectory($root)
     $stage = New-WorkFolder $root
     try {
         $remaining = [Collections.Generic.List[object]]::new()
-        $ids = @{}
-        $records = @(Get-DefiladeMods $game)
         $gameHash = $null
-        $entries = @(@($Assets) + @($Archives) | Where-Object { $_ })
         $index = 0
         foreach ($entry in $entries) {
             $index++
             $progress = $null
             $source = New-WorkFolder $stage
-            if ($entry -is [string]) {
+            $fromRelease = $entry -isnot [string]
+            if (-not $fromRelease) {
                 $archive = $entry
                 if ($ProgressPath) { $progress = @{ path=$ProgressPath; index=$index; count=$entries.Count; title=[IO.Path]::GetFileName($archive) } }
             }
@@ -681,18 +725,19 @@ function Install-DefiladeBatch([string]$GamePath, $Assets, $Archives, [int]$Menu
             Expand-VerifiedZip $archive $source
             $manifest = Read-Manifest $source
             if ($manifest.kind -ne 'mod') { throw 'Update the manager using its external script.' }
-            if ($entry -isnot [string] -and ($manifest.id -cne $entry.id -or $manifest.version -cne $entry.version)) {
-                throw 'Downloaded package identity does not match the selected release.'
+            if ($fromRelease) {
+                if ($manifest.id -cne $entry.id -or $manifest.version -cne $entry.version) {
+                    throw 'Downloaded package identity does not match the selected release.'
+                }
+            } else {
+                if ($ids.ContainsKey($manifest.id)) { throw "Selected more than one version of $($manifest.id)." }
+                $ids[$manifest.id] = $true
             }
-            if ($ids.ContainsKey($manifest.id)) { throw "Selected more than one version of $($manifest.id)." }
-            $ids[$manifest.id] = $true
             if ($manifest.game_sha256) {
                 if (-not $gameHash) { $gameHash = Get-Hash (Join-Path $game 'Defilade.pck') }
                 if ($gameHash -ne $manifest.game_sha256) { throw "Incompatible game build: $($manifest.id)" }
             }
-            $installed = $records | Where-Object id -eq $manifest.id | Select-Object -First 1
-            if ($entry -isnot [string] -and $installed.version -and [version]$installed.version -gt [version]$manifest.version) { throw "Installed version is newer: $($manifest.id)" }
-            $remaining.Add(@{ source=$source; manifest=$manifest })
+            $remaining.Add(@{ source=$source; manifest=$manifest; fromRelease=$fromRelease })
         }
 
         if ($ProgressPath) { Write-TransferProgress @{ path=$ProgressPath } 'preparing' }
@@ -733,16 +778,16 @@ function Install-DefiladeBatch([string]$GamePath, $Assets, $Archives, [int]$Menu
                 if ($ProgressPath) {
                     Write-TransferProgress @{ path=$ProgressPath; index=$index; count=$ordered.Count; title=$package.manifest.title } 'installing'
                 }
-                [void](Install-ModFolder $game $package.source $package.manifest $MenuGamePid -BuildChecked)
-                @{ id=$id; ok=$true }
+                $installed = Install-ModFolder $game $package.source $package.manifest $MenuGamePid -BuildChecked -FromRelease:$package.fromRelease
+                if ($installed.skipped) { @{ id=$id; ok=$true; skipped=$installed.skipped } }
+                else { @{ id=$id; ok=$true } }
             } catch { @{ id=$id; ok=$false; error=$_.Exception.Message } }
         }
     } finally { Remove-WorkFolder $root $stage }
 }
 
 function Install-DefiladeRelease($Asset,[string]$GamePath,[switch]$DownloadOnly,$Progress = $null,[int]$MenuGamePid = 0) {
-    Validate-Id $Asset.id
-    if ($Asset.version -cnotmatch '^\d+\.\d+\.\d+$' -or $Asset.digest -notmatch '^[a-f0-9]{64}$' -or [long]$Asset.asset_id -le 0) { throw 'Invalid release selection.' }
+    Assert-ReleaseSelection $Asset
     if ($MenuGamePid -and ($DownloadOnly -or $Asset.id -ne $script:ManagerId)) { throw 'This entry point only installs manager updates.' }
     if (-not $DownloadOnly) {
         if ($Asset.id -eq $script:ManagerId) {

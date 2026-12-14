@@ -693,23 +693,39 @@ func _complete(kind: String, response: Dictionary, context := "") -> void:
 func _report_changes(action: String, results: Array) -> void:
 	var live := 0
 	var restart := 0
+	var current := 0
+	var newer := 0
 	var error := ""
 	for result: Dictionary in results:
 		if not result.ok:
 			if error.is_empty():
 				error = "%s：%s" % [result.id, str(result.error).left(165)]
 			continue
+		match result.get("skipped", ""):
+			"current":
+				current += 1
+				continue
+			"newer":
+				newer += 1
+				continue
 		if _apply_runtime_change(result, action):
 			_restart_required.erase(result.id)
 			live += 1
 		else:
 			_restart_required[result.id] = true
 			restart += 1
-	_status.text = "已完成 %d 项。" % (live + restart)
+	if live + restart == 0 and current + newer > 0 and error.is_empty():
+		_status.text = "所选模组无需安装或更新。"
+	else:
+		_status.text = "已完成 %d 项。" % (live + restart)
 	if live > 0:
 		_status.text += " %d 项已在本次游戏生效。" % live
 	if restart > 0:
 		_status.text += " %d 项重启后加载。现在退出可立即重开。" % restart
+	if current > 0:
+		_status.text += " %d 项已是最新版，已跳过。" % current
+	if newer > 0:
+		_status.text += " %d 项本机版本更新，已跳过。" % newer
 	if not error.is_empty():
 		_status.text += " 操作失败：%s" % error
 
