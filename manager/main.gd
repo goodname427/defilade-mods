@@ -4,6 +4,8 @@ const ACCENT := Color("73d4c2")
 var _root: Control
 var _entry: Button
 var _panel: PanelContainer
+var _menu: CanvasLayer
+var _menu_style: Script
 var _local: ItemList
 var _remote: ItemList
 var _status: Label
@@ -56,6 +58,7 @@ func _ready() -> void:
 	_work = ProjectSettings.globalize_path("user://defilade_manager_%d_%d" % [OS.get_process_id(), Time.get_ticks_usec()])
 	if DirAccess.make_dir_recursive_absolute(_work) != OK:
 		return
+	_menu_style = load("res://scripts/ui/menu_style.gd") as Script
 	_build_ui()
 
 
@@ -67,45 +70,24 @@ func _build_ui() -> void:
 	_root.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	layer.add_child(_root)
 	_root.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	_entry = Button.new()
-	_entry.name = "ModManagerEntry"
-	_entry.text = "模组管理"
-	_entry.add_theme_color_override("font_color", ACCENT)
-	_entry.custom_minimum_size = Vector2(125, 36)
-	_root.add_child(_entry)
-	_entry.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_RIGHT)
-	_entry.offset_left = -150
-	_entry.offset_right = -22
-	_entry.offset_top = -59
-	_entry.offset_bottom = -22
-	_entry.pressed.connect(_open)
 	_panel = PanelContainer.new()
 	_panel.name = "ModManagerPanel"
-	var skin := StyleBoxFlat.new()
-	skin.bg_color = Color("121d28")
-	skin.border_color = Color("397465")
-	skin.set_border_width_all(1)
-	skin.set_corner_radius_all(8)
-	for side: int in [SIDE_LEFT, SIDE_RIGHT, SIDE_TOP, SIDE_BOTTOM]:
-		skin.set_content_margin(side, 16)
-	_panel.add_theme_stylebox_override("panel", skin)
+	if _menu_style != null:
+		_menu_style.call("pane_panel", _panel, 16.0)
 	_root.add_child(_panel)
-	_panel.set_anchors_and_offsets_preset(Control.PRESET_CENTER)
-	_panel.offset_left = -380
-	_panel.offset_right = 380
-	_panel.offset_top = -240
-	_panel.offset_bottom = 240
+	_panel.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_root.resized.connect(_layout_page)
 	var body := VBoxContainer.new()
 	body.add_theme_constant_override("separation", 9)
 	_panel.add_child(body)
 	var heading := HBoxContainer.new()
 	body.add_child(heading)
-	var title := Label.new()
+	var title: Label = _menu_style.call("heading", "模组管理") if _menu_style != null else Label.new()
 	title.text = "模组管理"
 	title.add_theme_font_size_override("font_size", 25)
 	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	heading.add_child(title)
-	_button(heading, "关闭", _panel.hide)
+	_button(heading, "返回", _close)
 	var updates := HBoxContainer.new()
 	body.add_child(updates)
 	_update = Label.new()
@@ -203,11 +185,10 @@ func _build_ui() -> void:
 	progress_box.add_child(_operation_status)
 	_update_local_buttons()
 	_panel.hide()
-	_entry.hide()
 
 
 func _button(parent: Control, title: String, action: Callable) -> Button:
-	var button := Button.new()
+	var button: Button = _menu_style.call("item", title, 0.0, true) if _menu_style != null else Button.new()
 	button.text = title
 	button.pressed.connect(action)
 	parent.add_child(button)
@@ -215,27 +196,66 @@ func _button(parent: Control, title: String, action: Callable) -> Button:
 
 
 func _open() -> void:
+	if not is_instance_valid(_menu):
+		return
+	_menu.get("_main_page").hide()
+	_layout_page()
 	_panel.show()
 	if _manager_written_version.is_empty():
 		_refresh_local()
 		_refresh_catalog()
 
 
+func _close() -> void:
+	_panel.hide()
+	if is_instance_valid(_menu):
+		_menu.call("_show_page", false)
+	if is_instance_valid(_entry):
+		_entry.grab_focus()
+
+
+func _layout_page() -> void:
+	var home := _menu.get("_main_page") as Control if is_instance_valid(_menu) else null
+	var origin := home.position if is_instance_valid(home) else Vector2(32.0, 120.0)
+	_panel.offset_left = origin.x
+	_panel.offset_top = origin.y
+	_panel.offset_right = -maxf(24.0, _root.size.x - origin.x - 940.0)
+	_panel.offset_bottom = -32.0
+
+
+func _input(event: InputEvent) -> void:
+	if is_instance_valid(_panel) and _panel.visible and not _busy and event.is_action_pressed("ui_cancel"):
+		_close()
+		get_viewport().set_input_as_handled()
+
+
 func _process(delta: float) -> void:
-	if not is_instance_valid(_entry):
+	if not is_instance_valid(_root):
 		return
 	_poll += delta
 	if _poll < 0.25:
 		return
 	_poll = 0.0
 	var game := get_tree().current_scene
-	var menu := is_instance_valid(game) and game.has_method("net_build_match") and is_instance_valid(game.get("tester_menu"))
-	_entry.visible = menu
-	if not menu:
+	var menu := game.get("tester_menu") as CanvasLayer if is_instance_valid(game) and game.has_method("net_build_match") else null
+	if not is_instance_valid(menu):
 		_panel.hide()
-	elif not _polled_once:
-		_polled_once = true
-		_check_manager_version()
+	else:
+		if menu != _menu:
+			_menu = menu
+			var home := menu.get("_main_page") as VBoxContainer
+			menu.call("_make_button", home, "模组管理", _open)
+			_entry = home.get_child(-1) as Button
+			_entry.name = "ModManagerEntry"
+			_refresh_entry()
+			for item in home.get_children():
+				if item is Button and item.pressed.is_connected(Callable(menu, "_open_options")):
+					home.move_child(_entry, item.get_index() + 1)
+					break
+			_layout_page()
+		if not _polled_once:
+			_polled_once = true
+			_check_manager_version()
 	for id: String in _requests.keys():
 		var record: Array = _requests[id]
 		var running := OS.is_process_running(record[3])
@@ -564,6 +584,16 @@ func _write_json(path: String, value: Dictionary) -> bool:
 	return DirAccess.rename_absolute(path + ".tmp", path) == OK
 
 
+func _refresh_entry() -> void:
+	if not is_instance_valid(_entry):
+		return
+	_entry.text = "模组管理"
+	if not _manager_written_version.is_empty():
+		_entry.text += " · 待重启"
+	elif not _manager_available_version.is_empty():
+		_entry.text += " · 有更新"
+
+
 func _complete(kind: String, response: Dictionary, context := "") -> void:
 	if not _manager_written_version.is_empty():
 		return
@@ -573,12 +603,11 @@ func _complete(kind: String, response: Dictionary, context := "") -> void:
 		get_tree().auto_accept_quit = _quit_enabled
 		if kind == "manager-update":
 			_manager_available_version = ""
-			_entry.text = "模组管理"
 			_update.text = "管理器 %s" % _config.version
 			if response.ok:
 				_manager_written_version = str(response.data.version)
-				_entry.text = "模组管理 · 待重启"
 				_update.text = "管理器 %s 已安装" % _manager_written_version
+			_refresh_entry()
 		_update_manager_button()
 		_update_local_buttons()
 		_update_catalog_details()
@@ -591,12 +620,11 @@ func _complete(kind: String, response: Dictionary, context := "") -> void:
 					_manager_available_version = str(row.version)
 					break
 			_update.text = "管理器 %s" % _config.version
-			_entry.text = "模组管理"
 			if not _manager_available_version.is_empty():
 				_update.text += " · 可更新至 %s" % _manager_available_version
-				_entry.text = "模组管理 · 有更新"
 			elif context == "manual":
 				_status.text = "管理器已是最新版。"
+			_refresh_entry()
 		elif context == "manual":
 			_status.text = "检查管理器更新失败：%s" % str(response.error).left(230)
 		_update_manager_button()
