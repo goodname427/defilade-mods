@@ -1,6 +1,5 @@
 extends Node
 
-const ACCENT := Color("73d4c2")
 var _root: Control
 var _entry: Button
 var _panel: PanelContainer
@@ -96,7 +95,8 @@ func _build_ui() -> void:
 	var updates := HBoxContainer.new()
 	body.add_child(updates)
 	_update = Label.new()
-	_update.add_theme_color_override("font_color", ACCENT)
+	if _menu_style != null:
+		_update.add_theme_color_override("font_color", _menu_style.get_script_constant_map().get("ACCENT", Color.WHITE))
 	_update.text = "管理器 %s" % _config.version
 	_update.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	updates.add_child(_update)
@@ -109,12 +109,12 @@ func _build_ui() -> void:
 	tabs.add_child(remote)
 	var criteria := HFlowContainer.new()
 	remote.add_child(criteria)
-	_repo = LineEdit.new()
+	_repo = _menu_style.call("field", "发布仓库", 245.0) as LineEdit if _menu_style != null else LineEdit.new()
 	_repo.text = _config.repository
 	_repo.custom_minimum_size.x = 245
 	_repo.text_submitted.connect(func(_value: String): _refresh_catalog())
 	criteria.add_child(_repo)
-	_search = LineEdit.new()
+	_search = _menu_style.call("field", "筛选模组名称或说明", 0.0) as LineEdit if _menu_style != null else LineEdit.new()
 	_search.placeholder_text = "筛选模组名称或说明"
 	_search.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_search.text_changed.connect(func(_value: String): _render_catalog())
