@@ -24,6 +24,12 @@ var _picker: FileDialog
 var _config: Dictionary
 var _work := ""
 var _operation: AcceptDialog
+var _operation_title: Label
+var _operation_bar: ProgressBar
+var _operation_status: Label
+var _progress_data := {}
+var _progress_raw := ""
+var _progress_updated_at := 0
 var _busy := false
 var _quit_enabled := true
 var _restart_required := {}
@@ -171,6 +177,22 @@ func _build_ui() -> void:
 	_operation.borderless = true
 	add_child(_operation)
 	_operation.get_ok_button().hide()
+	_operation.get_label().hide()
+	var progress_box := VBoxContainer.new()
+	progress_box.add_theme_constant_override("separation", 10)
+	progress_box.custom_minimum_size.x = 400
+	_operation.add_child(progress_box)
+	_operation_title = Label.new()
+	_operation_title.add_theme_font_size_override("font_size", 18)
+	_operation_title.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	progress_box.add_child(_operation_title)
+	_operation_bar = ProgressBar.new()
+	_operation_bar.show_percentage = false
+	_operation_bar.custom_minimum_size.y = 18
+	progress_box.add_child(_operation_bar)
+	_operation_status = Label.new()
+	_operation_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	progress_box.add_child(_operation_status)
 	_update_local_buttons()
 	_panel.hide()
 	_entry.hide()
@@ -208,6 +230,7 @@ func _process(delta: float) -> void:
 	for id: String in _requests.keys():
 		var record: Array = _requests[id]
 		var running := OS.is_process_running(record[3])
+		var progress_path: String = record[1] + ".progress.json"
 		if FileAccess.file_exists(record[1]):
 			var response: Variant = JSON.parse_string(FileAccess.get_file_as_string(record[1]))
 			if response is Dictionary:
@@ -216,11 +239,17 @@ func _process(delta: float) -> void:
 				_complete(record[0], {"ok": false, "error": "管理脚本返回了无效结果。"}, record[4])
 			DirAccess.remove_absolute(record[1])
 			DirAccess.remove_absolute(record[2])
+			if FileAccess.file_exists(progress_path):
+				DirAccess.remove_absolute(progress_path)
 			_requests.erase(id)
 		elif not running:
 			DirAccess.remove_absolute(record[2])
+			if FileAccess.file_exists(progress_path):
+				DirAccess.remove_absolute(progress_path)
 			_requests.erase(id)
 			_complete(record[0], {"ok": false, "error": "模组管理脚本未返回结果。"}, record[4])
+		elif record[0] in ["apply", "download"]:
+			_update_operation_progress(progress_path)
 
 
 func _refresh_local() -> void:
@@ -404,10 +433,67 @@ func _start_operation(task: Dictionary) -> void:
 	_busy = true
 	_quit_enabled = get_tree().auto_accept_quit
 	get_tree().auto_accept_quit = false
-	_operation.dialog_text = "正在下载、校验并安装所选模组…" if task.action == "release" else "正在处理所选模组…"
-	_operation.popup_centered(Vector2i(390, 110))
+	_progress_data.clear()
+	_progress_raw = ""
+	_progress_updated_at = Time.get_ticks_msec()
+	_operation_title.text = "正在处理模组"
+	if task.action in ["download", "release"] and task.assets.size() == 1:
+		var item: Dictionary = task.assets[0]
+		_operation_title.text = item.get("title", item.id)
+	_operation_bar.indeterminate = true
+	_operation_bar.value = 0
+	_operation_status.text = "正在启动下载…" if task.action in ["download", "release"] else "正在准备操作…"
+	_operation.popup_centered(Vector2i(450, 126))
 	_update_local_buttons()
 	_update_catalog_details()
+
+
+func _update_operation_progress(path: String) -> void:
+	var file := FileAccess.open(path, FileAccess.READ)
+	var raw := ""
+	if file != null:
+		raw = file.get_as_text()
+		file.close()
+	if not raw.is_empty() and raw != _progress_raw:
+		var sample: Variant = JSON.parse_string(raw)
+		if sample is Dictionary:
+			_progress_raw = raw
+			_progress_data = sample
+			_progress_updated_at = Time.get_ticks_msec()
+	if _progress_data.is_empty():
+		return
+	var phase: String = _progress_data.get("phase", "")
+	var title := str(_progress_data.get("title", "")) if _progress_data.get("title") else "正在处理模组"
+	var count := int(_progress_data.get("count", 0))
+	if count > 1:
+		title = "%d / %d  ·  %s" % [int(_progress_data.index), count, title]
+	_operation_title.text = title
+	var received := int(_progress_data.get("received", 0))
+	var total := int(_progress_data.get("total", 0))
+	_operation_bar.indeterminate = phase != "downloading" or total <= 0
+	var elapsed := Time.get_ticks_msec() - _progress_updated_at
+	var attempt := int(_progress_data.get("attempt", 1))
+	match phase:
+		"connecting":
+			_operation_status.text = "正在连接下载服务器…" if attempt == 1 else "正在重连 · 第 %d / 3 次尝试" % attempt
+		"retrying":
+			_operation_status.text = "下载中断，正在重试 · 第 %d / 3 次尝试" % attempt
+		"downloading":
+			var size := String.humanize_size(received)
+			if total > 0:
+				_operation_bar.value = clampf(100.0 * float(received) / float(total), 0.0, 100.0)
+				size += " / %s  ·  %d%%" % [String.humanize_size(total), int(_operation_bar.value)]
+			_operation_status.text = ("等待服务器继续发送数据…  " if elapsed > 3500 else "正在下载  ") + size
+		"verifying":
+			_operation_status.text = "下载完成，正在校验文件…"
+		"unpacking":
+			_operation_status.text = "正在解包并检查模组文件…"
+		"preparing":
+			_operation_status.text = "正在检查依赖和安装顺序…"
+		"installing":
+			_operation_status.text = "正在写入游戏目录…"
+		"saving":
+			_operation_status.text = "校验通过，正在保存模组包…"
 
 
 func _launch(extra: Array) -> int:

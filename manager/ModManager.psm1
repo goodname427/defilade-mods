@@ -557,7 +557,7 @@ function Search-DefiladeReleases([string]$Repository,[string]$Query) {
                     $label = ([string]$asset.label) -split ' \| ', 2
                     $title = if ($label[0].Trim()) { $label[0].Trim() } else { $id }
                     $description = if ($label.Count -gt 1) { $label[1].Trim() } else { '' }
-                    $items[$id] = [pscustomobject]@{ id=$id; version=$version; title=$title; description=$description; release=$release.name; asset_id=[long]$asset.id; digest=$asset.digest.Substring(7); repository=$Repository; info_asset=$info.id; info_digest=$(if ($info) { $info.digest.Substring(7) }) }
+                    $items[$id] = [pscustomobject]@{ id=$id; version=$version; title=$title; description=$description; release=$release.name; asset_id=[long]$asset.id; size=[long]$asset.size; digest=$asset.digest.Substring(7); repository=$Repository; info_asset=$info.id; info_digest=$(if ($info) { $info.digest.Substring(7) }) }
                 }
             }
         }
@@ -566,20 +566,73 @@ function Search-DefiladeReleases([string]$Repository,[string]$Query) {
     $items.Values | Sort-Object id
 }
 
-function Save-GitHubAsset([string]$Repository,[long]$AssetId,[string]$Digest,[string]$Path,[int]$Timeout = 180) {
+function Write-TransferProgress($Progress,[string]$Phase,[long]$Received = 0,[long]$Total = 0,[int]$Attempt = 1) {
+    if (-not $Progress) { return }
+    try {
+        Write-Json $Progress.path @{
+            phase=$Phase; title=$Progress.title; index=$Progress.index; count=$Progress.count
+            received=$Received; total=$Total; attempt=$Attempt
+        }
+    } catch [IO.IOException] { }
+    catch [UnauthorizedAccessException] { }
+}
+
+function Save-GitHubAsset([string]$Repository,[long]$AssetId,[string]$Digest,[string]$Path,[int]$Timeout = 180,$Progress = $null) {
     if ($AssetId -le 0 -or $Digest -cnotmatch '^[a-f0-9]{64}$') { throw 'Invalid GitHub asset selection.' }
+    Write-TransferProgress $Progress 'connecting'
     $headers = Get-GitHubHeaders $Repository
-    $headers.Accept = 'application/octet-stream'
+    $buffer = [byte[]]::new(64KB)
+    $uri = "https://api.github.com/repos/$Repository/releases/assets/$AssetId"
     for ($attempt = 1; $attempt -le 3; $attempt++) {
+        Write-TransferProgress $Progress 'connecting' 0 $Progress.size $attempt
+        $response = $null
+        $inputStream = $null
+        $outputStream = $null
+        $clock = [Diagnostics.Stopwatch]::StartNew()
         try {
-            Invoke-WebRequest -UseBasicParsing -Uri "https://api.github.com/repos/$Repository/releases/assets/$AssetId" -Headers $headers -OutFile $Path -TimeoutSec $Timeout
+            $request = [Net.HttpWebRequest][Net.WebRequest]::Create($uri)
+            $request.Accept = 'application/octet-stream'
+            $request.UserAgent = $headers['User-Agent']
+            $request.Headers['X-GitHub-Api-Version'] = $headers['X-GitHub-Api-Version']
+            if ($headers.Authorization) { $request.Headers['Authorization'] = $headers.Authorization }
+            $request.Timeout = [Math]::Min($Timeout, 30) * 1000
+            $request.ReadWriteTimeout = [Math]::Min($Timeout, 20) * 1000
+            $response = $request.GetResponse()
+            $total = if ($response.ContentLength -gt 0) { $response.ContentLength } else { [long]$Progress.size }
+            $inputStream = $response.GetResponseStream()
+            $outputStream = [IO.File]::Create($Path)
+            $received = 0L
+            $lastReport = $clock.ElapsedMilliseconds
+            Write-TransferProgress $Progress 'downloading' $received $total $attempt
+            while (($count = $inputStream.Read($buffer, 0, $buffer.Length)) -gt 0) {
+                $outputStream.Write($buffer, 0, $count)
+                $received += $count
+                $now = $clock.ElapsedMilliseconds
+                if ($now -ge $Timeout * 1000) { throw [TimeoutException]::new('The download timed out.') }
+                if ($Progress -and ($now - $lastReport -ge 250 -or $received -eq $total)) {
+                    Write-TransferProgress $Progress 'downloading' $received $total $attempt
+                    $lastReport = $now
+                }
+            }
+            if ($total -gt 0 -and $received -ne $total) { throw [IO.IOException]::new('The download ended before the complete file arrived.') }
             break
         } catch {
-            $status = $_.Exception.Response.StatusCode
+            $cause = $_.Exception
+            if ($cause -is [Management.Automation.MethodInvocationException]) { $cause = $cause.InnerException }
+            $status = if ($cause -is [Net.WebException] -and $cause.Response) {
+                $errorResponse = $cause.Response
+                try { $errorResponse.StatusCode } finally { $errorResponse.Dispose() }
+            }
             if ($attempt -eq 3 -or ($status -and [int]$status -lt 500)) { throw }
+            Write-TransferProgress $Progress 'retrying' 0 $Progress.size ($attempt + 1)
             Start-Sleep -Seconds 1
+        } finally {
+            if ($outputStream) { $outputStream.Dispose() }
+            if ($inputStream) { $inputStream.Dispose() }
+            if ($response) { $response.Dispose() }
         }
     }
+    Write-TransferProgress $Progress 'verifying' $received $total $attempt
     if ((Get-Hash $Path) -cne $Digest) { throw 'GitHub asset digest does not match the downloaded file.' }
 }
 
@@ -597,7 +650,7 @@ function Get-DefiladeReleaseInfo($Asset) {
     } finally { [IO.File]::Delete($path) }
 }
 
-function Install-DefiladeBatch([string]$GamePath, $Assets, $Archives, [int]$MenuGamePid) {
+function Install-DefiladeBatch([string]$GamePath, $Assets, $Archives, [int]$MenuGamePid, [string]$ProgressPath) {
     $game = Get-DefiladePath $GamePath
     $root = Join-Path $game '.defilade-mod-manager'
     Assert-SafeDirectory $root
@@ -608,13 +661,23 @@ function Install-DefiladeBatch([string]$GamePath, $Assets, $Archives, [int]$Menu
         $ids = @{}
         $records = @(Get-DefiladeMods $game)
         $gameHash = $null
-        foreach ($entry in @($Assets) + @($Archives) | Where-Object { $_ }) {
+        $entries = @(@($Assets) + @($Archives) | Where-Object { $_ })
+        $index = 0
+        foreach ($entry in $entries) {
+            $index++
+            $progress = $null
             $source = New-WorkFolder $stage
-            if ($entry -is [string]) { $archive = $entry }
+            if ($entry -is [string]) {
+                $archive = $entry
+                if ($ProgressPath) { $progress = @{ path=$ProgressPath; index=$index; count=$entries.Count; title=[IO.Path]::GetFileName($archive) } }
+            }
             else {
                 $archive = "$source.zip"
-                Save-GitHubAsset $entry.repository $entry.asset_id $entry.digest $archive
+                $title = if ($entry.title) { $entry.title } else { $entry.id }
+                if ($ProgressPath) { $progress = @{ path=$ProgressPath; index=$index; count=$entries.Count; title=$title; size=$entry.size } }
+                Save-GitHubAsset $entry.repository $entry.asset_id $entry.digest $archive -Progress $progress
             }
+            Write-TransferProgress $progress 'unpacking'
             Expand-VerifiedZip $archive $source
             $manifest = Read-Manifest $source
             if ($manifest.kind -ne 'mod') { throw 'Update the manager using its external script.' }
@@ -632,6 +695,7 @@ function Install-DefiladeBatch([string]$GamePath, $Assets, $Archives, [int]$Menu
             $remaining.Add(@{ source=$source; manifest=$manifest })
         }
 
+        if ($ProgressPath) { Write-TransferProgress @{ path=$ProgressPath } 'preparing' }
         $folders = @{}
         $owners = @{}
         foreach ($receipt in Read-Receipts $game) {
@@ -661,9 +725,14 @@ function Install-DefiladeBatch([string]$GamePath, $Assets, $Archives, [int]$Menu
             foreach ($folder in $next.manifest.folders) { $folders[$folder] = $true }
         }
 
+        $index = 0
         foreach ($package in $ordered) {
+            $index++
             $id = $package.manifest.id
             try {
+                if ($ProgressPath) {
+                    Write-TransferProgress @{ path=$ProgressPath; index=$index; count=$ordered.Count; title=$package.manifest.title } 'installing'
+                }
                 [void](Install-ModFolder $game $package.source $package.manifest $MenuGamePid -BuildChecked)
                 @{ id=$id; ok=$true }
             } catch { @{ id=$id; ok=$false; error=$_.Exception.Message } }
@@ -671,7 +740,7 @@ function Install-DefiladeBatch([string]$GamePath, $Assets, $Archives, [int]$Menu
     } finally { Remove-WorkFolder $root $stage }
 }
 
-function Install-DefiladeRelease($Asset,[string]$GamePath,[switch]$DownloadOnly) {
+function Install-DefiladeRelease($Asset,[string]$GamePath,[switch]$DownloadOnly,$Progress = $null) {
     Validate-Id $Asset.id
     if ($Asset.version -cnotmatch '^\d+\.\d+\.\d+$' -or $Asset.digest -notmatch '^[a-f0-9]{64}$' -or [long]$Asset.asset_id -le 0) { throw 'Invalid release selection.' }
     if (-not $DownloadOnly) {
@@ -689,8 +758,9 @@ function Install-DefiladeRelease($Asset,[string]$GamePath,[switch]$DownloadOnly)
     $stage = New-WorkFolder $root
     try {
         $archive = Join-Path $stage 'asset.zip'
-        Save-GitHubAsset $Asset.repository $Asset.asset_id $Asset.digest $archive
+        Save-GitHubAsset $Asset.repository $Asset.asset_id $Asset.digest $archive -Progress $Progress
         if ($DownloadOnly) {
+            Write-TransferProgress $Progress 'saving'
             $path = Join-Path (Get-ManagerHome) 'downloads'
             Assert-SafeDirectory $path
             [void][IO.Directory]::CreateDirectory($path)

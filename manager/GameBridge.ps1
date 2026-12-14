@@ -30,7 +30,7 @@ function Apply-Selection($Task) {
     $before = @{}
     foreach ($record in Get-DefiladeMods $game) { $before[$record.id] = $record }
     if ($Task.action -in 'archive','release') {
-        $results = @(Install-DefiladeBatch $game $Task.assets $Task.paths $GamePid)
+        $results = @(Install-DefiladeBatch $game $Task.assets $Task.paths $GamePid "$Reply.progress.json")
     } else {
         # Enabling visits prerequisites first when both are selected.
         $remaining = [Collections.Generic.List[string]]::new()
@@ -70,8 +70,13 @@ try {
         'search' { ,@(Search $task) }
         'info' { Get-DefiladeReleaseInfo $task.asset }
         'download' {
+            $count = @($task.assets).Count
+            $index = 0
             ,@(foreach ($asset in $task.assets) {
-                try { @{ id=$asset.id; ok=$true; path=(Install-DefiladeRelease $asset $game -DownloadOnly) } }
+                $index++
+                $title = if ($asset.title) { $asset.title } else { $asset.id }
+                $progress = @{ path="$Reply.progress.json"; index=$index; count=$count; title=$title; size=$asset.size }
+                try { @{ id=$asset.id; ok=$true; path=(Install-DefiladeRelease $asset $game -DownloadOnly -Progress $progress) } }
                 catch { @{ id=$asset.id; ok=$false; error=$_.Exception.Message } }
             })
         }
