@@ -1,0 +1,535 @@
+$ErrorActionPreference = 'Stop'
+Add-Type -AssemblyName System.IO.Compression.FileSystem
+$script:Utf8 = [Text.UTF8Encoding]::new($false)
+$script:ManagerId = 'defilade_manager'
+$script:ManagerFiles = @('ModManager.psm1','GameBridge.ps1','main.gd','mod.cfg','version.json')
+
+function Get-ManagerHome {
+    if ($env:DEFILADE_MANAGER_HOME) { return [IO.Path]::GetFullPath($env:DEFILADE_MANAGER_HOME) }
+    Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'DefiladeModManager'
+}
+
+function Get-DefiladePath([string]$GamePath) {
+    if (-not $GamePath) {
+        $steam = (Get-ItemProperty -LiteralPath 'HKCU:\Software\Valve\Steam' -ErrorAction SilentlyContinue).SteamPath
+        if (-not $steam) { throw 'Select the Defilade Demo folder.' }
+        $roots = @($steam)
+        $vdf = Join-Path $steam 'steamapps/libraryfolders.vdf'
+        if ([IO.File]::Exists($vdf)) {
+            $roots += [regex]::Matches([IO.File]::ReadAllText($vdf), '"path"\s+"([^"]+)"') |
+                ForEach-Object { $_.Groups[1].Value.Replace('\\','\') }
+        }
+        $GamePath = $roots | ForEach-Object { Join-Path $_ 'steamapps/common/Defilade Demo' } |
+            Where-Object { [IO.File]::Exists((Join-Path $_ 'Defilade.exe')) } | Select-Object -First 1
+    }
+    if (-not $GamePath) { throw 'Select the Defilade Demo folder.' }
+    $path = (Get-Item -LiteralPath $GamePath).FullName
+    foreach ($file in 'Defilade.exe','Defilade.pck') {
+        if (-not [IO.File]::Exists((Join-Path $path $file))) { throw 'Select the folder containing Defilade.exe and Defilade.pck.' }
+    }
+    $path
+}
+
+function Get-Text([string]$Path) { [IO.File]::ReadAllText($Path, $script:Utf8) }
+function Get-Hash([string]$Path) { (Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash.ToLowerInvariant() }
+function Validate-Id([string]$Id) {
+    if ($Id -cnotmatch '^[a-z][a-z0-9_]{1,47}$') { throw "Invalid package or folder ID: $Id" }
+}
+function Get-SafeChild([string]$Root, [string]$Relative) {
+    if ($Relative -notmatch '\A[A-Za-z0-9_.()\-\p{L}\p{N} /]+\z') { throw "Invalid relative path: $Relative" }
+    foreach ($part in ($Relative.TrimEnd('/') -split '/')) {
+        if (-not $part -or $part -in '.','..' -or $part -match '[. ]$|^(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(\.|$)') { throw "Unsafe relative path: $Relative" }
+    }
+    $candidate = [IO.Path]::GetFullPath((Join-Path $Root $Relative))
+    if (-not $candidate.StartsWith($Root.TrimEnd('\') + '\', [StringComparison]::OrdinalIgnoreCase)) { throw 'Package path escapes its folder.' }
+    $candidate
+}
+
+function Assert-SafeDirectory([string]$Path) {
+    if ([IO.Directory]::Exists($Path) -and ((Get-Item -Force -LiteralPath $Path).Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+        throw "Linked directory is outside the manager's ownership: $Path"
+    }
+}
+
+function Write-Json([string]$Path, $Value) {
+    $stage = "$Path.$([Guid]::NewGuid().ToString('N')).tmp"
+    try {
+        [IO.File]::WriteAllText($stage, ($Value | ConvertTo-Json -Depth 10), $script:Utf8)
+        if ([IO.File]::Exists($Path)) {
+            [IO.File]::Replace($stage,$Path,"$stage.bak")
+            [IO.File]::Delete("$stage.bak")
+        } else { [IO.File]::Move($stage,$Path) }
+    } finally { [IO.File]::Delete($stage) }
+}
+
+function New-WorkFolder([string]$Root) {
+    [void][IO.Directory]::CreateDirectory($Root)
+    $path = Get-SafeChild $Root ([Guid]::NewGuid().ToString('N'))
+    [void][IO.Directory]::CreateDirectory($path)
+    $path
+}
+
+function Remove-WorkFolder([string]$Root, [string]$Path) {
+    if ((Split-Path -Parent ([IO.Path]::GetFullPath($Path))) -ne [IO.Path]::GetFullPath($Root) -or
+        (Split-Path -Leaf $Path) -cnotmatch '^[a-f0-9]{32}$') { throw 'Refusing to clean an unexpected working folder.' }
+    Assert-SafeDirectory $Path
+    if ([IO.Directory]::Exists($Path)) { [IO.Directory]::Delete($Path,$true) }
+}
+
+function Expand-VerifiedZip([string]$Archive, [string]$Destination) {
+    $zip = [IO.Compression.ZipFile]::OpenRead((Get-Item -LiteralPath $Archive).FullName)
+    try {
+        $seen = @{}
+        $bytes = 0L
+        foreach ($entry in $zip.Entries) {
+            $relative = $entry.FullName.Replace('\','/')
+            $path = Get-SafeChild $Destination $relative
+            if ($seen.ContainsKey($path)) { throw "Duplicate archive entry: $relative" }
+            $seen[$path] = $true
+            $bytes += $entry.Length
+            if ($bytes -gt 512MB -or $seen.Count -gt 12000) { throw 'Archive exceeds the supported size.' }
+            if ($relative.EndsWith('/')) { continue }
+            [void][IO.Directory]::CreateDirectory((Split-Path -Parent $path))
+            [IO.Compression.ZipFileExtensions]::ExtractToFile($entry,$path,$false)
+        }
+    } finally { $zip.Dispose() }
+}
+
+function Read-Manifest([string]$Directory) {
+    $manifest = Get-Text (Join-Path $Directory 'manifest.json') | ConvertFrom-Json
+    Validate-Id $manifest.id
+    if ($manifest.schema -ne 1 -or $manifest.kind -notin 'mod','manager' -or $manifest.version -cnotmatch '^\d+\.\d+\.\d+$') { throw 'Unsupported package manifest.' }
+    [void][version]$manifest.version
+    $payload = Join-Path $Directory 'payload'
+    $known = @{}
+    foreach ($item in $manifest.files.PSObject.Properties) {
+        $path = Get-SafeChild $payload $item.Name
+        if ($known.ContainsKey($path) -or $item.Value -notmatch '^[a-f0-9]{64}$' -or (Get-Hash $path) -ne $item.Value) {
+            throw "Package integrity check failed: $($item.Name)"
+        }
+        $known[$path] = $true
+    }
+    foreach ($file in Get-ChildItem -LiteralPath $payload -File -Recurse -Force) {
+        if (-not $known.ContainsKey($file.FullName)) { throw "Undeclared package file: $($file.Name)" }
+    }
+    if ($manifest.kind -eq 'mod') {
+        if (-not $known.Count -or $manifest.id -notin @($manifest.folders)) { throw 'Package must contain its primary mod folder.' }
+        foreach ($folder in $manifest.folders) {
+            Validate-Id $folder
+            if (-not $known.ContainsKey((Get-SafeChild $payload "$folder/mod.cfg"))) { throw "Missing Godot mod.cfg: $folder" }
+        }
+        foreach ($entry in Get-ChildItem -LiteralPath $payload -Force) {
+            if (-not $entry.PSIsContainer -or $entry.Name -notin @($manifest.folders)) { throw "Undeclared mod folder: $($entry.Name)" }
+        }
+        foreach ($dependency in $manifest.requires) { Validate-Id $dependency }
+    }
+    $manifest
+}
+
+function Use-Game([string]$GamePath, [scriptblock]$Operation) {
+    $game = Get-DefiladePath $GamePath
+    $exe = Join-Path $game 'Defilade.exe'
+    if (Get-Process Defilade -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $exe }) { throw 'Close this Defilade game and its background host first.' }
+    $mods = Join-Path $game 'mods'
+    $state = Join-Path $game '.defilade-mod-manager'
+    foreach ($folder in @($mods,$state,(Join-Path $state 'receipts'),(Join-Path $state 'recovery'))) {
+        Assert-SafeDirectory $folder
+        [void][IO.Directory]::CreateDirectory($folder)
+    }
+    $lock = [IO.File]::Open((Join-Path $state 'manage.lock'),'OpenOrCreate','ReadWrite','None')
+    try { & $Operation $game $mods $state } finally { $lock.Dispose() }
+}
+
+function Read-Receipts([string]$Game) {
+    $path = Join-Path $Game '.defilade-mod-manager/receipts'
+    if ([IO.Directory]::Exists($path)) {
+        Get-ChildItem -LiteralPath $path -File -Filter '*.json' | ForEach-Object { Get-Text $_.FullName | ConvertFrom-Json }
+    }
+}
+
+function Get-Enabled([string]$Config) {
+    if (-not [IO.File]::Exists($Config)) { return $true }
+    (Get-Text $Config) -notmatch '(?im)^\s*enabled\s*=\s*false\s*(?:[;#].*)?$'
+}
+
+function Write-Enabled([string]$Config, [bool]$Enabled) {
+    $flag = $Enabled.ToString().ToLowerInvariant()
+    $text = if ([IO.File]::Exists($Config)) { Get-Text $Config } else { "[mod]`r`n" }
+    $section = [regex]::Match($text,'(?im)^\[mod\][ \t]*(?=\r?$)')
+    if (-not $section.Success) { throw "Missing [mod] section in $Config" }
+    $at = $section.Index + $section.Length
+    $next = [regex]::Match($text.Substring($at),'(?m)^\[')
+    $end = if ($next.Success) { $at + $next.Index } else { $text.Length }
+    $body = $text.Substring($at,$end-$at)
+    if ($body -match '(?im)^[ \t]*enabled[ \t]*=') {
+        $body = [regex]::Replace($body,'(?im)^[ \t]*enabled[ \t]*=[^\r\n]*',"enabled=$flag")
+    } else { $body = "`r`nenabled=$flag" + $body + $(if (-not $body.EndsWith("`n")) { "`r`n" }) }
+    [IO.File]::WriteAllText($Config,$text.Substring(0,$at) + $body + $text.Substring($end),$script:Utf8)
+}
+
+function Get-DefiladeMods([string]$GamePath) {
+    $game = Get-DefiladePath $GamePath
+    $mods = Join-Path $game 'mods'
+    $managed = @{}
+    foreach ($receipt in Read-Receipts $game) {
+        foreach ($folder in $receipt.folders) { $managed[$folder] = $true }
+        $directory = Join-Path $mods $receipt.id
+        if ([IO.Directory]::Exists($directory)) {
+            [pscustomobject]@{ id=$receipt.id; title=$receipt.title; version=$receipt.version; enabled=(Get-Enabled (Join-Path $directory 'mod.cfg')); managed=$true }
+        }
+    }
+    if ([IO.Directory]::Exists($mods)) {
+        foreach ($item in Get-ChildItem -LiteralPath $mods -Directory) {
+            if (-not $managed.ContainsKey($item.Name) -and $item.Name -cmatch '^[a-z][a-z0-9_]{1,47}$') {
+                [pscustomobject]@{ id=$item.Name; title=$item.Name; version=''; enabled=(Get-Enabled (Join-Path $item.FullName 'mod.cfg')); managed=$false }
+            }
+        }
+    }
+}
+
+function Install-ModFolder([string]$GamePath, [string]$Source, $Manifest) {
+    Use-Game $GamePath {
+        param($game,$mods,$state)
+        if ($Manifest.game_sha256 -and (Get-Hash (Join-Path $game 'Defilade.pck')) -ne $Manifest.game_sha256) { throw 'This mod package targets another Defilade build.' }
+        foreach ($id in $Manifest.requires) {
+            if (-not [IO.Directory]::Exists((Get-SafeChild $mods $id))) { throw "Install dependency first: $id" }
+        }
+        $receipts = @(Read-Receipts $game)
+        $existing = $receipts | Where-Object id -eq $Manifest.id | Select-Object -First 1
+        $owners = @{}
+        foreach ($receipt in $receipts) { foreach ($folder in $receipt.folders) { $owners[$folder] = $receipt.id } }
+        foreach ($folder in @($Manifest.folders) + @($existing.folders) | Where-Object { $_ } | Select-Object -Unique) {
+            if ($owners.ContainsKey($folder) -and $owners[$folder] -ne $Manifest.id) { throw "Folder already belongs to another package: $folder" }
+            Assert-SafeDirectory (Get-SafeChild $mods $folder)
+        }
+        $recoveryRoot = Join-Path $state 'recovery'
+        $transaction = New-WorkFolder $recoveryRoot
+        $stage = Join-Path $transaction 'incoming'
+        [void][IO.Directory]::CreateDirectory($stage)
+        $saved = @()
+        $installed = @()
+        try {
+            foreach ($folder in $Manifest.folders) {
+                $old = Join-Path $mods $folder
+                $new = Join-Path $stage $folder
+                Copy-Item -LiteralPath (Join-Path $Source "payload/$folder") -Destination $stage -Recurse
+                if ([IO.Directory]::Exists($old)) {
+                    $enabled = Get-Enabled (Join-Path $old 'mod.cfg')
+                    if (-not $enabled) { Write-Enabled (Join-Path $new 'mod.cfg') $false }
+                    if ($folder -eq 'defilade_perf_host' -and [IO.File]::Exists((Join-Path $old 'host.cfg'))) {
+                        [IO.File]::Copy((Join-Path $old 'host.cfg'),(Join-Path $new 'host.cfg'),$true)
+                    }
+                }
+            }
+            foreach ($folder in @($Manifest.folders) + @($existing.folders) | Where-Object { $_ } | Select-Object -Unique) {
+                if ([IO.Directory]::Exists((Join-Path $mods $folder))) {
+                    [IO.Directory]::Move((Join-Path $mods $folder),(Join-Path $transaction $folder))
+                    $saved += $folder
+                }
+            }
+            foreach ($folder in $Manifest.folders) {
+                [IO.Directory]::Move((Join-Path $stage $folder),(Join-Path $mods $folder))
+                $installed += $folder
+            }
+            Write-Json (Join-Path $state "receipts/$($Manifest.id).json") $Manifest
+        } catch {
+            foreach ($folder in $installed) { [IO.Directory]::Move((Join-Path $mods $folder),(Join-Path $stage $folder)) }
+            foreach ($folder in $saved) { [IO.Directory]::Move((Join-Path $transaction $folder),(Join-Path $mods $folder)) }
+            throw
+        } finally {
+            if (-not @(Get-ChildItem -LiteralPath $stage -Force).Count) { [IO.Directory]::Delete($stage) }
+            if (-not @(Get-ChildItem -LiteralPath $transaction -Force).Count) { [IO.Directory]::Delete($transaction) }
+        }
+        [pscustomobject]@{ id=$Manifest.id; version=$Manifest.version; backup=$(if($saved.Count){$transaction}) }
+    }
+}
+
+function Set-DefiladeModEnabled([string]$GamePath,[string]$Id,[bool]$Enabled) {
+    Validate-Id $Id
+    Use-Game $GamePath {
+        param($game,$mods,$state)
+        $receipt = Read-Receipts $game | Where-Object id -eq $Id | Select-Object -First 1
+        if ($receipt) { $folders = $receipt.folders } else { $folders = @($Id) }
+        if ($Enabled) {
+            foreach ($requirement in $receipt.requires) {
+                $dependency = Get-SafeChild $mods $requirement
+                if (-not [IO.Directory]::Exists($dependency) -or -not (Get-Enabled (Join-Path $dependency 'mod.cfg'))) { throw "Enable dependency first: $requirement" }
+            }
+        }
+        $original = @{}
+        try {
+            foreach ($folder in $folders) {
+                $directory = Get-SafeChild $mods $folder
+                Assert-SafeDirectory $directory
+                if (-not [IO.Directory]::Exists($directory)) { throw "Mod folder does not exist: $folder" }
+                $file = Join-Path $directory 'mod.cfg'
+                $original[$file] = if ([IO.File]::Exists($file)) { ,([IO.File]::ReadAllBytes($file)) }
+                Write-Enabled $file $Enabled
+            }
+        } catch {
+            foreach ($file in $original.Keys) {
+                if ($null -eq $original[$file]) { [IO.File]::Delete($file) } else { [IO.File]::WriteAllBytes($file,$original[$file]) }
+            }
+            throw
+        }
+    }
+}
+
+function Remove-DefiladeMod([string]$GamePath,[string]$Id) {
+    Validate-Id $Id
+    Use-Game $GamePath {
+        param($game,$mods,$state)
+        $record = Join-Path $state "receipts/$Id.json"
+        $managed = [IO.File]::Exists($record)
+        if ($managed) { $receipt = Get-Text $record | ConvertFrom-Json }
+        else {
+            if (-not [IO.Directory]::Exists((Get-SafeChild $mods $Id))) { throw "Mod is not installed: $Id" }
+            foreach ($other in Read-Receipts $game) { if ($Id -in $other.folders) { throw "Use its parent package: $($other.id)" } }
+            $receipt = @{ id=$Id; folders=@($Id) }
+        }
+        $location = New-WorkFolder (Join-Path $state 'recovery')
+        $moved = @()
+        try {
+            foreach ($folder in $receipt.folders) {
+                $directory = Get-SafeChild $mods $folder
+                Assert-SafeDirectory $directory
+                if ([IO.Directory]::Exists($directory)) {
+                    [IO.Directory]::Move($directory,(Join-Path $location $folder))
+                    $moved += $folder
+                }
+            }
+            $archivedRecord = Join-Path $location 'receipt.json'
+            if ($managed) { [IO.File]::Move($record,$archivedRecord) }
+            else { Write-Json $archivedRecord $receipt }
+        } catch {
+            foreach ($folder in $moved) { [IO.Directory]::Move((Join-Path $location $folder),(Join-Path $mods $folder)) }
+            throw
+        }
+        $location
+    }
+}
+
+function Install-ManagerFolder([string]$Source, $Manifest, [string]$GamePath, [string]$Library) {
+    if ($Manifest.kind -ne 'manager' -or $Manifest.id -ne $script:ManagerId) { throw 'This is not a Mod Manager package.' }
+    $payload = Join-Path $Source 'payload'
+    if (@($Manifest.files.PSObject.Properties).Count -ne $script:ManagerFiles.Count) { throw 'Unexpected manager payload.' }
+    foreach ($file in $script:ManagerFiles) {
+        if (-not [IO.File]::Exists((Join-Path $payload $file))) { throw "Manager file is missing: $file" }
+    }
+    Use-Game $GamePath {
+        param($game,$mods,$state)
+        $target = Join-Path $mods $script:ManagerId
+        Assert-SafeDirectory $target
+        $stage = New-WorkFolder $state
+        $previous = Join-Path $stage 'previous'
+        $incoming = Join-Path $stage 'incoming'
+        $destinationLibrary = Join-Path $state 'library'
+        Assert-SafeDirectory $destinationLibrary
+        [void][IO.Directory]::CreateDirectory($incoming)
+        $saved = $false
+        try {
+            foreach ($file in $script:ManagerFiles) { [IO.File]::Copy((Join-Path $payload $file),(Join-Path $incoming $file)) }
+            if ($Library -and [IO.Directory]::Exists($Library)) {
+                [void][IO.Directory]::CreateDirectory($destinationLibrary)
+                foreach ($archive in Get-ChildItem -LiteralPath $Library -File -Filter '*.zip') {
+                    [IO.File]::Copy($archive.FullName,(Get-SafeChild $destinationLibrary $archive.Name),$true)
+                }
+            }
+            if ([IO.Directory]::Exists($target)) { [IO.Directory]::Move($target,$previous); $saved = $true }
+            [IO.Directory]::Move($incoming,$target)
+        } catch {
+            if ($saved -and -not [IO.Directory]::Exists($target)) { [IO.Directory]::Move($previous,$target) }
+            throw
+        } finally { Remove-WorkFolder $state $stage }
+        $target
+    }
+}
+
+function Remove-DefiladeManager([string]$GamePath) {
+    Add-Type -AssemblyName System.IO.Compression
+    Use-Game $GamePath {
+        param($game,$mods,$state)
+        $receiptDir = Join-Path $state 'receipts'
+        $receipts = @(Read-Receipts $game)
+        $ids = @($script:ManagerId) + @($receipts | ForEach-Object { $_.folders })
+        $roots = @($ids | Select-Object -Unique | ForEach-Object {
+            Validate-Id $_
+            $path = Get-SafeChild $mods $_
+            if ([IO.Directory]::Exists($path)) { $path }
+        })
+        if (-not $roots.Count) { return }
+        $export = Join-Path $state 'exports'
+        Assert-SafeDirectory $export
+        [void][IO.Directory]::CreateDirectory($export)
+        $stamp = [datetime]::UtcNow.ToString('yyyyMMdd-HHmmss') + '-' + [Guid]::NewGuid().ToString('N').Substring(0,8)
+        $archivePath = Join-Path $export "Defilade-Mod-Backup-$stamp.zip"
+        $staged = "$archivePath.tmp"
+        $sourceHashes = @{}
+        $library = Join-Path $state 'library'
+        Assert-SafeDirectory $library
+        $archive = [IO.Compression.ZipFile]::Open($staged,[IO.Compression.ZipArchiveMode]::Create)
+        try {
+            foreach ($root in $roots) {
+                Assert-SafeDirectory $root
+                $leaf = Split-Path -Leaf $root
+                foreach ($entry in Get-ChildItem -LiteralPath $root -Recurse -Force) {
+                    if ($entry.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw "Cannot archive a link: $($entry.FullName)" }
+                    if (-not $entry.PSIsContainer) {
+                        $relative = $entry.FullName.Substring($root.Length+1).Replace('\','/')
+                        $name = "mods/$leaf/$relative"
+                        $sourceHashes[$name] = Get-Hash $entry.FullName
+                        [void][IO.Compression.ZipFileExtensions]::CreateEntryFromFile($archive,$entry.FullName,$name)
+                    }
+                }
+            }
+            foreach ($receipt in Get-ChildItem -LiteralPath $receiptDir -File -Filter '*.json') {
+                $name = "receipts/$($receipt.Name)"
+                $sourceHashes[$name] = Get-Hash $receipt.FullName
+                [void][IO.Compression.ZipFileExtensions]::CreateEntryFromFile($archive,$receipt.FullName,$name)
+            }
+            if ([IO.Directory]::Exists($library)) {
+                foreach ($file in Get-ChildItem -LiteralPath $library -Force) {
+                    if ($file.PSIsContainer -or ($file.Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw 'Unexpected offline library item.' }
+                    $name = "library/$($file.Name)"
+                    $sourceHashes[$name] = Get-Hash $file.FullName
+                    [void][IO.Compression.ZipFileExtensions]::CreateEntryFromFile($archive,$file.FullName,$name)
+                }
+            }
+        } finally { $archive.Dispose() }
+        $verify = [IO.Compression.ZipFile]::OpenRead($staged)
+        $sha = [Security.Cryptography.SHA256]::Create()
+        try {
+            if (-not $sourceHashes.Count -or $verify.Entries.Count -ne $sourceHashes.Count) { throw 'The backup archive is incomplete.' }
+            foreach ($item in $verify.Entries) {
+                $stream = $item.Open()
+                try { $actual = [BitConverter]::ToString($sha.ComputeHash($stream)).Replace('-','').ToLowerInvariant() }
+                finally { $stream.Dispose() }
+                if ($actual -ne $sourceHashes[$item.FullName]) { throw "Backup integrity check failed: $($item.FullName)" }
+            }
+        } finally { $sha.Dispose(); $verify.Dispose() }
+        [IO.File]::Move($staged,$archivePath)
+        $stage = New-WorkFolder $state
+        $moved = @()
+        try {
+            foreach ($root in $roots) {
+                [IO.Directory]::Move($root,(Join-Path $stage (Split-Path -Leaf $root)))
+                $moved += $root
+            }
+            if ([IO.Directory]::Exists($library)) { [IO.Directory]::Move($library,(Join-Path $stage 'library')) }
+            [IO.Directory]::Move($receiptDir,(Join-Path $stage 'receipts'))
+        } catch {
+            foreach ($root in $moved) { [IO.Directory]::Move((Join-Path $stage (Split-Path -Leaf $root)),$root) }
+            if ([IO.Directory]::Exists((Join-Path $stage 'library'))) { [IO.Directory]::Move((Join-Path $stage 'library'),$library) }
+            throw
+        } finally { Remove-WorkFolder $state $stage }
+        $archivePath
+    }
+}
+
+function Install-DefiladePackage([string]$Archive, [string]$GamePath, [string]$ExpectedId, [string]$ExpectedVersion, [switch]$ModsOnly) {
+    $root = Join-Path ([IO.Path]::GetTempPath().TrimEnd('\')) 'DefiladeModManager-downloads'
+    Assert-SafeDirectory $root
+    $stage = New-WorkFolder $root
+    try {
+        Expand-VerifiedZip $Archive $stage
+        $manifest = Read-Manifest $stage
+        if (($ExpectedId -and $manifest.id -cne $ExpectedId) -or ($ExpectedVersion -and $manifest.version -cne $ExpectedVersion)) {
+            throw 'Downloaded package identity does not match the selected release.'
+        }
+        if ($manifest.kind -eq 'manager') {
+            if ($ModsOnly) { throw 'Run the external manager update script.' }
+            Install-ManagerFolder $stage $manifest $GamePath
+        }
+        else { Install-ModFolder $GamePath $stage $manifest }
+    } finally { Remove-WorkFolder $root $stage }
+}
+
+function Get-GitHubHeaders([string]$Repository) {
+    if ($Repository -cnotmatch '^[A-Za-z0-9-]+/[A-Za-z0-9_.-]+$' -or ($Repository.Split('/')[1] -in '.','..')) { throw 'Use an owner/repository name.' }
+    $headers = @{
+        Accept='application/vnd.github+json'
+        'X-GitHub-Api-Version'='2022-11-28'
+        'User-Agent'='Defilade-Mod-Manager'
+    }
+    $token = if ($env:GH_TOKEN) { $env:GH_TOKEN } elseif ($env:GITHUB_TOKEN) { $env:GITHUB_TOKEN }
+    if (-not $token -and (Get-Command git -ErrorAction SilentlyContinue)) {
+        $previous = $env:GIT_TERMINAL_PROMPT
+        $interactive = $env:GCM_INTERACTIVE
+        $env:GIT_TERMINAL_PROMPT = '0'
+        $env:GCM_INTERACTIVE = 'never'
+        try {
+            $owner = $Repository.Split('/')[0]
+            $response = "protocol=https`nhost=github.com`nusername=$owner`n`n" | git credential fill 2>$null
+            if ($LASTEXITCODE -eq 0) {
+                foreach ($line in $response) { if ($line.StartsWith('password=')) { $token = $line.Substring(9); break } }
+            }
+        } finally { $env:GIT_TERMINAL_PROMPT = $previous; $env:GCM_INTERACTIVE = $interactive }
+    }
+    if ($token) { $headers.Authorization = "Bearer $token" }
+    $headers
+}
+
+function Search-DefiladeReleases([string]$Repository,[string]$Query) {
+    $headers = Get-GitHubHeaders $Repository
+    $items = @{}
+    $page = 1
+    do {
+        try {
+            $response = Invoke-WebRequest -UseBasicParsing -Uri "https://api.github.com/repos/$Repository/releases?per_page=100&page=$page" -Headers $headers -TimeoutSec 35
+        } catch {
+            $status = $_.Exception.Response.StatusCode
+            if ($status -eq 404 -or $status -eq 'NotFound') { throw 'GitHub repository unavailable. For a private repository, sign in through Git Credential Manager or set GH_TOKEN with access.' }
+            throw
+        }
+        $releases = $response.Content | ConvertFrom-Json
+        foreach ($release in $releases) {
+            if ($release.draft -or $release.prerelease) { continue }
+            foreach ($asset in $release.assets) {
+                if ($asset.name -cnotmatch '^([a-z][a-z0-9_]{1,47})--(\d+\.\d+\.\d+)\.zip$') { continue }
+                $id = $matches[1]; $version = $matches[2]
+                if ($asset.digest -notmatch '^sha256:[a-f0-9]{64}$' -or $asset.state -ne 'uploaded') { continue }
+                if ($Query -and "$id $($release.name)".IndexOf($Query,[StringComparison]::OrdinalIgnoreCase) -lt 0) { continue }
+                if (-not $items.ContainsKey($id) -or [version]$items[$id].version -lt [version]$version) {
+                    $items[$id] = [pscustomobject]@{ id=$id; version=$version; release=$release.name; asset_id=[long]$asset.id; digest=$asset.digest.Substring(7); repository=$Repository }
+                }
+            }
+        }
+        $page++
+    } while (($response.Headers['Link'] -join ',') -match 'rel="next"')
+    $items.Values | Sort-Object id
+}
+
+function Install-DefiladeRelease($Asset,[string]$GamePath,[switch]$DownloadOnly) {
+    Validate-Id $Asset.id
+    if ($Asset.version -cnotmatch '^\d+\.\d+\.\d+$' -or $Asset.digest -notmatch '^[a-f0-9]{64}$' -or [long]$Asset.asset_id -le 0) { throw 'Invalid release selection.' }
+    if (-not $DownloadOnly) {
+        if ($Asset.id -eq $script:ManagerId) {
+            $localVersion = Join-Path (Get-DefiladePath $GamePath) 'mods/defilade_manager/version.json'
+            $installedVersion = if ([IO.File]::Exists($localVersion)) { (Get-Text $localVersion | ConvertFrom-Json).version }
+        } else {
+            $record = Get-DefiladeMods $GamePath | Where-Object id -ceq $Asset.id | Select-Object -First 1
+            $installedVersion = $record.version
+        }
+        if ($installedVersion -and [version]$installedVersion -gt [version]$Asset.version) { throw 'The installed version is newer than the GitHub release.' }
+    }
+    $headers = Get-GitHubHeaders $Asset.repository
+    $headers.Accept = 'application/octet-stream'
+    $root = Join-Path ([IO.Path]::GetTempPath().TrimEnd('\')) 'DefiladeModManager-downloads'
+    Assert-SafeDirectory $root
+    $stage = New-WorkFolder $root
+    try {
+        $archive = Join-Path $stage 'asset.zip'
+        Invoke-WebRequest -UseBasicParsing -Uri "https://api.github.com/repos/$($Asset.repository)/releases/assets/$($Asset.asset_id)" -Headers $headers -OutFile $archive -TimeoutSec 180
+        if ((Get-Hash $archive) -ne $Asset.digest) { throw 'GitHub asset digest does not match the downloaded file.' }
+        if ($DownloadOnly) {
+            $path = Join-Path (Get-ManagerHome) 'downloads'
+            Assert-SafeDirectory $path
+            [void][IO.Directory]::CreateDirectory($path)
+            $destination = Join-Path $path "$($Asset.id)--$($Asset.version).zip"
+            [IO.File]::Copy($archive,$destination,$true)
+            $destination
+        } else { Install-DefiladePackage $archive $GamePath $Asset.id $Asset.version }
+    } finally { Remove-WorkFolder $root $stage }
+}
+
+Export-ModuleMember -Function Get-ManagerHome, Get-DefiladePath, Get-DefiladeMods, Read-Manifest, Install-ManagerFolder, Remove-DefiladeManager, Install-DefiladePackage, Remove-DefiladeMod, Set-DefiladeModEnabled, Search-DefiladeReleases, Install-DefiladeRelease
