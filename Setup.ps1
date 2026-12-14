@@ -6,7 +6,7 @@ $game = Get-DefiladePath $GamePath
 switch ($Action) {
     Install {
         $manifest = Read-Manifest $PSScriptRoot
-        Install-ManagerFolder $PSScriptRoot $manifest $game (Join-Path $PSScriptRoot 'packages')
+        Install-ManagerFolder $PSScriptRoot $manifest $game
     }
     Update {
         $config = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'payload/version.json') -Raw | ConvertFrom-Json

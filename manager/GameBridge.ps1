@@ -11,9 +11,8 @@ $ErrorActionPreference = 'Stop'
 Import-Module (Join-Path $PSScriptRoot 'ModManager.psm1') -Force
 $game = Get-DefiladePath $GamePath
 $utf8 = [Text.UTF8Encoding]::new($false)
-$config = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'version.json') -Raw | ConvertFrom-Json
+$config = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'version.json') -Raw -Encoding UTF8 | ConvertFrom-Json
 $state = Join-Path $game '.defilade-mod-manager'
-$library = Join-Path $state 'library'
 
 function Write-Reply([string]$Path,$Result) {
     $tmp = "$Path.$([Guid]::NewGuid().ToString('N')).tmp"
@@ -42,9 +41,7 @@ if ($Mode -eq 'Read') {
             'list' {
                 $lastPath = Join-Path $state 'last-operation.json'
                 $last = if ([IO.File]::Exists($lastPath)) { Get-Content -LiteralPath $lastPath -Raw -Encoding UTF8 | ConvertFrom-Json }
-                $items = @()
-                if ([IO.Directory]::Exists($library)) { $items = @(Get-ChildItem -LiteralPath $library -File -Filter '*.zip' | Sort-Object Name | Select-Object -ExpandProperty Name) }
-                $result = @{ mods=@(Get-DefiladeMods $game | Where-Object id -ne 'defilade_manager' | Where-Object id -ne 'defilade_00_perf_bridge'); library=$items; last=$last }
+                $result = @{ mods=@(Get-DefiladeMods $game | Where-Object id -ne 'defilade_manager' | Where-Object id -ne 'defilade_00_perf_bridge'); last=$last }
             }
             'search' { $result = @(Search $task) }
             'download' { $result = Install-DefiladeRelease (Resolve-Release $task) $game -DownloadOnly }
@@ -71,12 +68,6 @@ try {
                 'disable' { Set-DefiladeModEnabled $game $task.id $false }
                 'remove' { [void](Remove-DefiladeMod $game $task.id) }
                 'archive' { [void](Install-DefiladePackage $task.path $game -ModsOnly) }
-                'library' {
-                    if (-not [IO.Directory]::Exists($library)) { throw 'No offline packages were installed with the manager.' }
-                    foreach ($file in Get-ChildItem -LiteralPath $library -File -Filter '*.zip' | Sort-Object Name) {
-                        [void](Install-DefiladePackage $file.FullName $game -ModsOnly)
-                    }
-                }
                 'release' {
                     if ($task.id -eq 'defilade_manager') { throw 'Run the external manager update script.' }
                     [void](Install-DefiladeRelease (Resolve-Release $task) $game)

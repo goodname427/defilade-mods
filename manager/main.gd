@@ -10,6 +10,15 @@ var _status: Label
 var _update: Label
 var _search: LineEdit
 var _repo: LineEdit
+var _catalog_count: Label
+var _details: Label
+var _remote_buttons: Array[Button] = []
+var _catalog: Array[Dictionary] = []
+var _catalog_repository := ""
+var _catalog_pending := false
+var _catalog_synced := false
+var _installed := {}
+var _local_loaded := false
 var _picker: FileDialog
 var _config: Dictionary
 var _work := ""
@@ -90,6 +99,35 @@ func _build_ui() -> void:
 	var tabs := TabContainer.new()
 	tabs.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	body.add_child(tabs)
+	var remote := VBoxContainer.new()
+	remote.name = "全部模组"
+	tabs.add_child(remote)
+	var criteria := HBoxContainer.new()
+	remote.add_child(criteria)
+	_repo = LineEdit.new()
+	_repo.text = _config.repository
+	_repo.custom_minimum_size.x = 245
+	_repo.text_submitted.connect(func(_value: String): _refresh_catalog())
+	criteria.add_child(_repo)
+	_search = LineEdit.new()
+	_search.placeholder_text = "筛选模组名称或说明"
+	_search.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_search.text_changed.connect(func(_value: String): _render_catalog())
+	criteria.add_child(_search)
+	_button(criteria, "刷新目录", _refresh_catalog)
+	_catalog_count = Label.new()
+	remote.add_child(_catalog_count)
+	_remote = ItemList.new()
+	_remote.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_remote.item_selected.connect(func(_index: int): _update_catalog_details())
+	remote.add_child(_remote)
+	_details = Label.new()
+	_details.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	remote.add_child(_details)
+	var remote_actions := HBoxContainer.new()
+	remote.add_child(remote_actions)
+	_remote_buttons.append(_button(remote_actions, "仅下载", _remote_action.bind(true)))
+	_remote_buttons.append(_button(remote_actions, "安装或更新模组", _remote_action.bind(false)))
 	var local := VBoxContainer.new()
 	local.name = "本机模组"
 	tabs.add_child(local)
@@ -103,29 +141,9 @@ func _build_ui() -> void:
 	_button(local_actions, "停用", _local_action.bind("disable"))
 	_button(local_actions, "卸载", _local_action.bind("remove"))
 	_button(local_actions, "安装 ZIP", _choose_archive)
-	_button(local_actions, "安装离线合集", _queue_job.bind({"action": "library", "label": "安装离线合集"}))
-	var remote := VBoxContainer.new()
-	remote.name = "GitHub"
-	tabs.add_child(remote)
-	var criteria := HBoxContainer.new()
-	remote.add_child(criteria)
-	_repo = LineEdit.new()
-	_repo.text = _config.repository
-	_repo.custom_minimum_size.x = 245
-	criteria.add_child(_repo)
-	_search = LineEdit.new()
-	_search.placeholder_text = "模组名或关键词"
-	_search.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_search.text_submitted.connect(func(_value: String): _search_online())
-	criteria.add_child(_search)
-	_button(criteria, "搜索", _search_online)
-	_remote = ItemList.new()
-	_remote.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	remote.add_child(_remote)
-	var remote_actions := HBoxContainer.new()
-	remote.add_child(remote_actions)
-	_button(remote_actions, "仅下载", _remote_action.bind(true))
-	_button(remote_actions, "安装或更新模组", _remote_action.bind(false))
+	tabs.set_tab_title(0, "全部模组")
+	tabs.set_tab_title(1, "本机模组")
+	tabs.current_tab = 0
 	_status = Label.new()
 	_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_status.text = "安装、启停和卸载会在退出游戏后应用。"
@@ -140,16 +158,18 @@ func _build_ui() -> void:
 	_entry.hide()
 
 
-func _button(parent: Control, title: String, action: Callable) -> void:
+func _button(parent: Control, title: String, action: Callable) -> Button:
 	var button := Button.new()
 	button.text = title
 	button.pressed.connect(action)
 	parent.add_child(button)
+	return button
 
 
 func _open() -> void:
 	_panel.show()
 	_refresh_local()
+	_refresh_catalog()
 
 
 func _process(delta: float) -> void:
@@ -180,6 +200,8 @@ func _process(delta: float) -> void:
 			DirAccess.remove_absolute(record[2])
 			_requests.erase(id)
 			if record[0] != "version":
+				if record[0] == "remote":
+					_finish_catalog_refresh()
 				_status.text = "模组管理脚本未返回结果。"
 
 
@@ -187,9 +209,79 @@ func _refresh_local() -> void:
 	_request("local", {"action": "list"})
 
 
-func _search_online() -> void:
-	_status.text = "正在查找发行包…"
-	_request("remote", {"action": "search", "query": _search.text.strip_edges(), "repository": _repo.text.strip_edges()})
+func _refresh_catalog() -> void:
+	if _catalog_pending:
+		return
+	var repository := _repo.text.strip_edges()
+	if _catalog_repository != repository:
+		_catalog_repository = repository
+		_catalog.clear()
+		_catalog_synced = false
+		var saved: Variant = JSON.parse_string(FileAccess.get_file_as_string(_catalog_cache_path())) if FileAccess.file_exists(_catalog_cache_path()) else null
+		if saved is Dictionary and saved.get("rows") is Array:
+			for row: Variant in saved.rows:
+				if row is Dictionary and row.has("id") and row.has("version"):
+					_catalog.append(row)
+	_catalog_pending = _request("remote", {"action": "search", "repository": repository})
+	_repo.editable = not _catalog_pending
+	_render_catalog()
+
+
+func _catalog_cache_path() -> String:
+	return "user://defilade_catalog_%s.json" % _catalog_repository.to_lower().sha256_text()
+
+
+func _finish_catalog_refresh() -> void:
+	_catalog_pending = false
+	_repo.editable = true
+	_render_catalog()
+
+
+func _render_catalog() -> void:
+	var selected_id: String = _selected(_remote).get("id", "")
+	var filter := _search.text.strip_edges()
+	_remote.clear()
+	var selected_index := -1
+	for row: Dictionary in _catalog:
+		var id: String = row.id
+		var title: String = row.get("title", id)
+		if not filter.is_empty() and not (title + " " + id + " " + str(row.get("description", ""))).containsn(filter):
+			continue
+		var local: Dictionary = _installed.get(id, {})
+		var state := "未安装" if _local_loaded else "查询本机状态…"
+		if not local.is_empty():
+			state = "已启用" if local.enabled else "已停用"
+			if not str(local.version).is_empty() and _newer(row.version, local.version):
+				state += " · 有更新"
+		var index := _remote.add_item("%s  %s  ·  %s" % [title, row.version, state])
+		_remote.set_item_metadata(index, row)
+		if id == selected_id:
+			selected_index = index
+	if _remote.item_count > 0:
+		_remote.select(maxi(0, selected_index))
+		_remote.ensure_current_is_visible()
+	var sync := "同步中…" if _catalog_pending else "已同步"
+	if not _catalog_pending and not _catalog_synced:
+		sync = "尚未同步" if _catalog.is_empty() else "上次同步的目录"
+	_catalog_count.text = "%d / %d 个模组  ·  %s" % [_remote.item_count, _catalog.size(), sync]
+	_update_catalog_details()
+
+
+func _update_catalog_details() -> void:
+	var item := _selected(_remote)
+	var available := int(item.get("asset_id", 0)) > 0
+	for button: Button in _remote_buttons:
+		button.disabled = not available
+	if item.is_empty():
+		if not _catalog.is_empty():
+			_details.text = "没有符合条件的模组。"
+		elif _catalog_synced:
+			_details.text = "该仓库暂无可安装的模组。"
+		else:
+			_details.text = "正在加载目录…" if _catalog_pending else "刷新目录以浏览模组。"
+	else:
+		var description: String = item.get("description", "")
+		_details.text = str(item.id) if description.is_empty() else "%s  ·  %s" % [item.id, description]
 
 
 func _selected(list: ItemList) -> Dictionary:
@@ -210,8 +302,8 @@ func _remote_action(download: bool) -> void:
 	if item.is_empty():
 		_status.text = "先选一个发行包。"
 		return
-	if item.id == "defilade_manager" and not download:
-		_status.text = "更新管理器请先退出游戏，再运行 Update Manager.cmd。"
+	if int(item.get("asset_id", 0)) <= 0:
+		_status.text = "请先刷新目录，再下载或安装模组。"
 		return
 	var job := {"action": "download" if download else "release", "id": item.id, "version": item.version,
 		"repository": item.repository, "query": item.id, "label": "%s %s" % [item.id, item.version]}
@@ -226,19 +318,20 @@ func _choose_archive() -> void:
 	_picker.popup_centered_ratio(0.7)
 
 
-func _request(kind: String, task: Dictionary) -> void:
+func _request(kind: String, task: Dictionary) -> bool:
 	_sequence += 1
 	var id := str(_sequence)
 	var input := _work.path_join(id + ".request.json")
 	var reply := _work.path_join(id + ".reply.json")
 	if not _write_json(input, task):
 		_status.text = "写入管理请求失败。"
-		return
+		return false
 	var pid := _launch(["-Mode", "Read", "-Request", input, "-Reply", reply])
 	if pid <= 0:
 		_status.text = "模组管理脚本未能启动。"
-		return
+		return false
 	_requests[id] = [kind, reply, input, pid]
+	return true
 
 
 func _queue_job(task: Dictionary) -> void:
@@ -281,26 +374,35 @@ func _write_json(path: String, value: Dictionary) -> bool:
 
 func _complete(kind: String, response: Dictionary) -> void:
 	if not response.ok:
+		if kind == "remote":
+			_finish_catalog_refresh()
 		if kind != "version":
 			_status.text = String(response.error).left(300)
 		return
 	var data: Variant = response.data
 	match kind:
 		"local":
+			_local_loaded = true
 			_local.clear()
+			_installed.clear()
 			for row: Dictionary in data.get("mods", []):
+				_installed[row.id] = row
 				var index := _local.add_item("%s  %s  ·  %s" % [row.title, row.version, "启用" if row.enabled else "停用"])
 				_local.set_item_metadata(index, row)
+			_render_catalog()
 			var last: Variant = data.get("last")
 			if _pending == 0 and last is Dictionary and not last.get("results", []).is_empty():
 				var failed: Array = last.results.filter(func(row: Dictionary): return not row.ok)
 				_status.text = "上次已应用 %d 项操作。" % last.results.size() if failed.is_empty() else "上次有操作未完成：%s" % str(failed[0].error).left(180)
 		"remote":
-			_remote.clear()
+			_catalog.clear()
 			for row: Dictionary in data:
-				var index := _remote.add_item("%s  %s" % [row.id, row.version])
-				_remote.set_item_metadata(index, row)
-			_status.text = "从 GitHub 找到 %d 个发行包。" % _remote.item_count
+				if row.id == "defilade_manager":
+					continue
+				_catalog.append(row)
+			_write_json(_catalog_cache_path(), {"rows": _catalog})
+			_catalog_synced = true
+			_finish_catalog_refresh()
 		"version":
 			for row: Dictionary in data:
 				if row.id == "defilade_manager" and _newer(row.version, _config.version):

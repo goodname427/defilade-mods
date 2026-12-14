@@ -309,7 +309,7 @@ function Remove-DefiladeMod([string]$GamePath,[string]$Id) {
     }
 }
 
-function Install-ManagerFolder([string]$Source, $Manifest, [string]$GamePath, [string]$Library) {
+function Install-ManagerFolder([string]$Source, $Manifest, [string]$GamePath) {
     if ($Manifest.kind -ne 'manager' -or $Manifest.id -ne $script:ManagerId) { throw 'This is not a Mod Manager package.' }
     $payload = Join-Path $Source 'payload'
     if (@($Manifest.files.PSObject.Properties).Count -ne $script:ManagerFiles.Count) { throw 'Unexpected manager payload.' }
@@ -323,18 +323,10 @@ function Install-ManagerFolder([string]$Source, $Manifest, [string]$GamePath, [s
         $stage = New-WorkFolder $state
         $previous = Join-Path $stage 'previous'
         $incoming = Join-Path $stage 'incoming'
-        $destinationLibrary = Join-Path $state 'library'
-        Assert-SafeDirectory $destinationLibrary
         [void][IO.Directory]::CreateDirectory($incoming)
         $saved = $false
         try {
             foreach ($file in $script:ManagerFiles) { [IO.File]::Copy((Join-Path $payload $file),(Join-Path $incoming $file)) }
-            if ($Library -and [IO.Directory]::Exists($Library)) {
-                [void][IO.Directory]::CreateDirectory($destinationLibrary)
-                foreach ($archive in Get-ChildItem -LiteralPath $Library -File -Filter '*.zip') {
-                    [IO.File]::Copy($archive.FullName,(Get-SafeChild $destinationLibrary $archive.Name),$true)
-                }
-            }
             if ([IO.Directory]::Exists($target)) { [IO.Directory]::Move($target,$previous); $saved = $true }
             [IO.Directory]::Move($incoming,$target)
         } catch {
@@ -490,7 +482,10 @@ function Search-DefiladeReleases([string]$Repository,[string]$Query) {
                 if ($asset.digest -notmatch '^sha256:[a-f0-9]{64}$' -or $asset.state -ne 'uploaded') { continue }
                 if ($Query -and "$id $($release.name)".IndexOf($Query,[StringComparison]::OrdinalIgnoreCase) -lt 0) { continue }
                 if (-not $items.ContainsKey($id) -or [version]$items[$id].version -lt [version]$version) {
-                    $items[$id] = [pscustomobject]@{ id=$id; version=$version; release=$release.name; asset_id=[long]$asset.id; digest=$asset.digest.Substring(7); repository=$Repository }
+                    $label = ([string]$asset.label) -split ' \| ', 2
+                    $title = if ($label[0].Trim()) { $label[0].Trim() } else { $id }
+                    $description = if ($label.Count -gt 1) { $label[1].Trim() } else { '' }
+                    $items[$id] = [pscustomobject]@{ id=$id; version=$version; title=$title; description=$description; release=$release.name; asset_id=[long]$asset.id; digest=$asset.digest.Substring(7); repository=$Repository }
                 }
             }
         }
