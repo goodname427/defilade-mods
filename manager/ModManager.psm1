@@ -518,27 +518,11 @@ function Install-DefiladePackage([string]$Archive, [string]$GamePath, [string]$E
 
 function Get-GitHubHeaders([string]$Repository) {
     if ($Repository -cnotmatch '^[A-Za-z0-9-]+/[A-Za-z0-9_.-]+$' -or ($Repository.Split('/')[1] -in '.','..')) { throw 'Use an owner/repository name.' }
-    $headers = @{
+    @{
         Accept='application/vnd.github+json'
         'X-GitHub-Api-Version'='2022-11-28'
         'User-Agent'='Defilade-Mod-Manager'
     }
-    $token = if ($env:GH_TOKEN) { $env:GH_TOKEN } elseif ($env:GITHUB_TOKEN) { $env:GITHUB_TOKEN }
-    if (-not $token -and (Get-Command git -ErrorAction SilentlyContinue)) {
-        $previous = $env:GIT_TERMINAL_PROMPT
-        $interactive = $env:GCM_INTERACTIVE
-        $env:GIT_TERMINAL_PROMPT = '0'
-        $env:GCM_INTERACTIVE = 'never'
-        try {
-            $owner = $Repository.Split('/')[0]
-            $response = "protocol=https`nhost=github.com`nusername=$owner`n`n" | git credential fill 2>$null
-            if ($LASTEXITCODE -eq 0) {
-                foreach ($line in $response) { if ($line.StartsWith('password=')) { $token = $line.Substring(9); break } }
-            }
-        } finally { $env:GIT_TERMINAL_PROMPT = $previous; $env:GCM_INTERACTIVE = $interactive }
-    }
-    if ($token) { $headers.Authorization = "Bearer $token" }
-    $headers
 }
 
 function Search-DefiladeReleases([string]$Repository,[string]$Query) {
@@ -550,7 +534,7 @@ function Search-DefiladeReleases([string]$Repository,[string]$Query) {
             $response = Invoke-WebRequest -UseBasicParsing -Uri "https://api.github.com/repos/$Repository/releases?per_page=100&page=$page" -Headers $headers -TimeoutSec 35
         } catch {
             $status = $_.Exception.Response.StatusCode
-            if ($status -eq 404 -or $status -eq 'NotFound') { throw 'GitHub repository unavailable. For a private repository, sign in through Git Credential Manager or set GH_TOKEN with access.' }
+            if ($status -eq 404 -or $status -eq 'NotFound') { throw "Public GitHub repository unavailable: $Repository. Check the repository name and visibility." }
             throw
         }
         $releases = $response.Content | ConvertFrom-Json
@@ -611,7 +595,6 @@ function Save-GitHubAsset([string]$Repository,[long]$AssetId,[string]$Digest,[st
             $request.Accept = 'application/octet-stream'
             $request.UserAgent = $headers['User-Agent']
             $request.Headers['X-GitHub-Api-Version'] = $headers['X-GitHub-Api-Version']
-            if ($headers.Authorization) { $request.Headers['Authorization'] = $headers.Authorization }
             $request.Timeout = [Math]::Min($Timeout, 30) * 1000
             $request.ReadWriteTimeout = [Math]::Min($Timeout, 20) * 1000
             $response = $request.GetResponse()
