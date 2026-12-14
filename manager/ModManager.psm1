@@ -3,6 +3,13 @@ Add-Type -AssemblyName System.IO.Compression.FileSystem
 $script:Utf8 = [Text.UTF8Encoding]::new($false)
 $script:ManagerId = 'defilade_manager'
 $script:ManagerFiles = @('ModManager.psm1','GameBridge.ps1','main.gd','mod.cfg','version.json')
+$script:LocalizationId = 'defilade_zh_cn'
+$script:LocalizationFolder = 'Defilade-zh-CN'
+$script:BootstrapFiles = @{
+    'avrt.dll' = 'c39116e6ef4fbaa683cd9f63167a1ed952ca94877d9b0f693b6632fa7fa676a8'
+    'icudt_godot.dat' = '64e407b570a21a4b740531a14cd95f0cefc46cef3d8224fd09a0dd386fb7016a'
+}
+$script:SupportedGameHash = '9666137367d6836b9a545c96892b2d0d3232f77c68abe58a69e7ed7877d0cea3'
 
 function Get-ManagerHome {
     if ($env:DEFILADE_MANAGER_HOME) { return [IO.Path]::GetFullPath($env:DEFILADE_MANAGER_HOME) }
@@ -54,6 +61,17 @@ function Assert-SafeDirectory([string]$Path) {
     if ([IO.Directory]::Exists($Path) -and ((Get-Item -Force -LiteralPath $Path).Attributes -band [IO.FileAttributes]::ReparsePoint)) {
         throw "Linked directory is outside the manager's ownership: $Path"
     }
+}
+
+function Get-ModDirectory([string]$Game,[string]$Id) {
+    Validate-Id $Id
+    if ($Id -eq $script:LocalizationId) { return (Get-SafeChild $Game $script:LocalizationFolder) }
+    Get-SafeChild (Join-Path $Game 'mods') $Id
+}
+
+function Get-ModConfig([string]$Directory,[string]$Id) {
+    if ($Id -eq $script:LocalizationId) { return (Join-Path $Directory 'settings.cfg') }
+    Join-Path $Directory 'mod.cfg'
 }
 
 function Write-Json([string]$Path, $Value) {
@@ -122,7 +140,12 @@ function Read-Manifest([string]$Directory) {
         foreach ($folder in $manifest.folders) {
             Validate-Id $folder
             if ($folder -eq $script:ManagerId) { throw 'A mod package cannot replace the manager.' }
-            if (-not $known.ContainsKey((Get-SafeChild $payload "$folder/mod.cfg"))) { throw "Missing Godot mod.cfg: $folder" }
+            if ($folder -eq $script:LocalizationId) {
+                if ($manifest.id -ne $script:LocalizationId -or @($manifest.folders).Count -ne 1) { throw 'The localization package owns its own installation.' }
+                foreach ($file in 'bootstrap.gd','settings.cfg','zh_catalog.json','zh_resources.zip') {
+                    if (-not $known.ContainsKey((Get-SafeChild $payload "$folder/$file"))) { throw "Localization file is missing: $file" }
+                }
+            } elseif (-not $known.ContainsKey((Get-SafeChild $payload "$folder/mod.cfg"))) { throw "Missing Godot mod.cfg: $folder" }
         }
         foreach ($entry in Get-ChildItem -LiteralPath $payload -Force) {
             if (-not $entry.PSIsContainer -or $entry.Name -notin @($manifest.folders)) { throw "Undeclared mod folder: $($entry.Name)" }
@@ -158,11 +181,11 @@ function Get-Enabled([string]$Config) {
     (Get-Text $Config) -notmatch '(?im)^\s*enabled\s*=\s*false\s*(?:[;#].*)?$'
 }
 
-function Write-Enabled([string]$Config, [bool]$Enabled) {
+function Write-Enabled([string]$Config, [bool]$Enabled, [string]$SectionName = 'mod') {
     $flag = $Enabled.ToString().ToLowerInvariant()
-    $text = if ([IO.File]::Exists($Config)) { Get-Text $Config } else { "[mod]`r`n" }
-    $section = [regex]::Match($text,'(?im)^\[mod\][ \t]*(?=\r?$)')
-    if (-not $section.Success) { throw "Missing [mod] section in $Config" }
+    $text = if ([IO.File]::Exists($Config)) { Get-Text $Config } else { "[$SectionName]`r`n" }
+    $section = [regex]::Match($text, ('(?im)^\[' + [regex]::Escape($SectionName) + '\][ \t]*(?=\r?$)'))
+    if (-not $section.Success) { throw "Missing [$SectionName] section in $Config" }
     $at = $section.Index + $section.Length
     $next = [regex]::Match($text.Substring($at),'(?m)^\[')
     $end = if ($next.Success) { $at + $next.Index } else { $text.Length }
@@ -179,16 +202,20 @@ function Get-DefiladeMods([string]$GamePath) {
     $managed = @{}
     foreach ($receipt in Read-Receipts $game) {
         foreach ($folder in $receipt.folders) { $managed[$folder] = $true }
-        $directory = Join-Path $mods $receipt.id
+        $directory = Get-ModDirectory $game $receipt.id
         if ([IO.Directory]::Exists($directory)) {
             $hot = $receipt.hot_reload -eq $true -and @($receipt.folders).Count -eq 1 -and -not @($receipt.requires | Where-Object { $_ }).Count -and
                 $null -ne $receipt.files.PSObject.Properties["$($receipt.id)/main.gd"]
-            [pscustomobject]@{ id=$receipt.id; title=$receipt.title; version=$receipt.version; enabled=(Get-Enabled (Join-Path $directory 'mod.cfg')); managed=$true; hot_reload=$hot; requires=@($receipt.requires | Where-Object { $_ }) }
+            [pscustomobject]@{ id=$receipt.id; title=$receipt.title; version=$receipt.version; enabled=(Get-Enabled (Get-ModConfig $directory $receipt.id)); managed=$true; hot_reload=$hot; startup_only=($receipt.id -eq $script:LocalizationId); requires=@($receipt.requires | Where-Object { $_ }) }
         }
+    }
+    $localization = Get-ModDirectory $game $script:LocalizationId
+    if (-not $managed.ContainsKey($script:LocalizationId) -and [IO.File]::Exists((Join-Path $localization 'bootstrap.gd'))) {
+        [pscustomobject]@{ id=$script:LocalizationId; title='Defilade zh-CN'; version=''; enabled=(Get-Enabled (Get-ModConfig $localization $script:LocalizationId)); managed=$false; startup_only=$true }
     }
     if ([IO.Directory]::Exists($mods)) {
         foreach ($item in Get-ChildItem -LiteralPath $mods -Directory) {
-            if (-not $managed.ContainsKey($item.Name) -and $item.Name -cmatch '^[a-z][a-z0-9_]{1,47}$') {
+            if ($item.Name -ne $script:LocalizationId -and -not $managed.ContainsKey($item.Name) -and $item.Name -cmatch '^[a-z][a-z0-9_]{1,47}$') {
                 [pscustomobject]@{ id=$item.Name; title=$item.Name; version=''; enabled=(Get-Enabled (Join-Path $item.FullName 'mod.cfg')); managed=$false }
             }
         }
@@ -200,7 +227,7 @@ function Install-ModFolder([string]$GamePath, [string]$Source, $Manifest, [int]$
         param($game,$mods,$state)
         if (-not $BuildChecked -and $Manifest.game_sha256 -and (Get-Hash (Join-Path $game 'Defilade.pck')) -ne $Manifest.game_sha256) { throw 'This mod package targets another Defilade build.' }
         foreach ($id in $Manifest.requires) {
-            if (-not [IO.Directory]::Exists((Get-SafeChild $mods $id))) { throw "Install dependency first: $id" }
+            if (-not [IO.Directory]::Exists((Get-ModDirectory $game $id))) { throw "Install dependency first: $id" }
         }
         $receipts = @(Read-Receipts $game)
         $existing = $receipts | Where-Object id -eq $Manifest.id | Select-Object -First 1
@@ -208,7 +235,7 @@ function Install-ModFolder([string]$GamePath, [string]$Source, $Manifest, [int]$
         foreach ($receipt in $receipts) { foreach ($folder in $receipt.folders) { $owners[$folder] = $receipt.id } }
         foreach ($folder in @($Manifest.folders) + @($existing.folders) | Where-Object { $_ } | Select-Object -Unique) {
             if ($owners.ContainsKey($folder) -and $owners[$folder] -ne $Manifest.id) { throw "Folder already belongs to another package: $folder" }
-            Assert-SafeDirectory (Get-SafeChild $mods $folder)
+            Assert-SafeDirectory (Get-ModDirectory $game $folder)
         }
         $recoveryRoot = Join-Path $state 'recovery'
         $transaction = New-WorkFolder $recoveryRoot
@@ -218,31 +245,35 @@ function Install-ModFolder([string]$GamePath, [string]$Source, $Manifest, [int]$
         $installed = @()
         try {
             foreach ($folder in $Manifest.folders) {
-                $old = Join-Path $mods $folder
+                $old = Get-ModDirectory $game $folder
                 $new = Join-Path $stage $folder
                 Copy-Item -LiteralPath (Join-Path $Source "payload/$folder") -Destination $stage -Recurse
                 if ([IO.Directory]::Exists($old)) {
-                    $enabled = Get-Enabled (Join-Path $old 'mod.cfg')
-                    if (-not $enabled) { Write-Enabled (Join-Path $new 'mod.cfg') $false }
+                    $oldConfig = Get-ModConfig $old $folder
+                    $newConfig = Get-ModConfig $new $folder
+                    if ($folder -eq $script:LocalizationId) {
+                        if ([IO.File]::Exists($oldConfig)) { [IO.File]::Copy($oldConfig,$newConfig,$true) }
+                    } elseif (-not (Get-Enabled $oldConfig)) { Write-Enabled $newConfig $false }
                     if ($folder -eq 'defilade_perf_host' -and [IO.File]::Exists((Join-Path $old 'host.cfg'))) {
                         [IO.File]::Copy((Join-Path $old 'host.cfg'),(Join-Path $new 'host.cfg'),$true)
                     }
                 }
             }
             foreach ($folder in @($Manifest.folders) + @($existing.folders) | Where-Object { $_ } | Select-Object -Unique) {
-                if ([IO.Directory]::Exists((Join-Path $mods $folder))) {
-                    [IO.Directory]::Move((Join-Path $mods $folder),(Join-Path $transaction $folder))
+                $directory = Get-ModDirectory $game $folder
+                if ([IO.Directory]::Exists($directory)) {
+                    [IO.Directory]::Move($directory,(Join-Path $transaction $folder))
                     $saved += $folder
                 }
             }
             foreach ($folder in $Manifest.folders) {
-                [IO.Directory]::Move((Join-Path $stage $folder),(Join-Path $mods $folder))
+                [IO.Directory]::Move((Join-Path $stage $folder),(Get-ModDirectory $game $folder))
                 $installed += $folder
             }
             Write-Json (Join-Path $state "receipts/$($Manifest.id).json") $Manifest
         } catch {
-            foreach ($folder in $installed) { [IO.Directory]::Move((Join-Path $mods $folder),(Join-Path $stage $folder)) }
-            foreach ($folder in $saved) { [IO.Directory]::Move((Join-Path $transaction $folder),(Join-Path $mods $folder)) }
+            foreach ($folder in $installed) { [IO.Directory]::Move((Get-ModDirectory $game $folder),(Join-Path $stage $folder)) }
+            foreach ($folder in $saved) { [IO.Directory]::Move((Join-Path $transaction $folder),(Get-ModDirectory $game $folder)) }
             throw
         } finally {
             if (-not @(Get-ChildItem -LiteralPath $stage -Force).Count) { [IO.Directory]::Delete($stage) }
@@ -260,19 +291,20 @@ function Set-DefiladeModEnabled([string]$GamePath,[string]$Id,[bool]$Enabled,[in
         if ($receipt) { $folders = $receipt.folders } else { $folders = @($Id) }
         if ($Enabled) {
             foreach ($requirement in $receipt.requires) {
-                $dependency = Get-SafeChild $mods $requirement
-                if (-not [IO.Directory]::Exists($dependency) -or -not (Get-Enabled (Join-Path $dependency 'mod.cfg'))) { throw "Enable dependency first: $requirement" }
+                $dependency = Get-ModDirectory $game $requirement
+                if (-not [IO.Directory]::Exists($dependency) -or -not (Get-Enabled (Get-ModConfig $dependency $requirement))) { throw "Enable dependency first: $requirement" }
             }
         }
         $original = @{}
         try {
             foreach ($folder in $folders) {
-                $directory = Get-SafeChild $mods $folder
+                $directory = Get-ModDirectory $game $folder
                 Assert-SafeDirectory $directory
                 if (-not [IO.Directory]::Exists($directory)) { throw "Mod folder does not exist: $folder" }
-                $file = Join-Path $directory 'mod.cfg'
+                $file = Get-ModConfig $directory $folder
                 $original[$file] = if ([IO.File]::Exists($file)) { ,([IO.File]::ReadAllBytes($file)) }
-                Write-Enabled $file $Enabled
+                $section = if ($folder -eq $script:LocalizationId) { 'zh' } else { 'mod' }
+                Write-Enabled $file $Enabled $section
             }
         } catch {
             foreach ($file in $original.Keys) {
@@ -291,7 +323,7 @@ function Remove-DefiladeMod([string]$GamePath,[string]$Id,[int]$MenuGamePid = 0)
         $managed = [IO.File]::Exists($record)
         if ($managed) { $receipt = Get-Text $record | ConvertFrom-Json }
         else {
-            if (-not [IO.Directory]::Exists((Get-SafeChild $mods $Id))) { throw "Mod is not installed: $Id" }
+            if (-not [IO.Directory]::Exists((Get-ModDirectory $game $Id))) { throw "Mod is not installed: $Id" }
             foreach ($other in Read-Receipts $game) { if ($Id -in $other.folders) { throw "Use its parent package: $($other.id)" } }
             $receipt = @{ id=$Id; folders=@($Id) }
         }
@@ -299,7 +331,7 @@ function Remove-DefiladeMod([string]$GamePath,[string]$Id,[int]$MenuGamePid = 0)
         $moved = @()
         try {
             foreach ($folder in $receipt.folders) {
-                $directory = Get-SafeChild $mods $folder
+                $directory = Get-ModDirectory $game $folder
                 Assert-SafeDirectory $directory
                 if ([IO.Directory]::Exists($directory)) {
                     [IO.Directory]::Move($directory,(Join-Path $location $folder))
@@ -310,7 +342,7 @@ function Remove-DefiladeMod([string]$GamePath,[string]$Id,[int]$MenuGamePid = 0)
             if ($managed) { [IO.File]::Move($record,$archivedRecord) }
             else { Write-Json $archivedRecord $receipt }
         } catch {
-            foreach ($folder in $moved) { [IO.Directory]::Move((Join-Path $location $folder),(Join-Path $mods $folder)) }
+            foreach ($folder in $moved) { [IO.Directory]::Move((Join-Path $location $folder),(Get-ModDirectory $game $folder)) }
             throw
         }
         $location
@@ -333,11 +365,35 @@ function Install-ManagerFolder([string]$Source, $Manifest, [string]$GamePath) {
         $incoming = Join-Path $stage 'incoming'
         [void][IO.Directory]::CreateDirectory($incoming)
         $saved = $false
+        $installed = $false
+        $installedSupport = @()
+        $support = @()
         try {
             foreach ($file in $script:ManagerFiles) { [IO.File]::Copy((Join-Path $payload $file),(Join-Path $incoming $file)) }
+            foreach ($file in $script:BootstrapFiles.Keys) {
+                if ([IO.File]::Exists((Join-Path $game $file))) { continue }
+                $sourceFile = Join-Path $Source "bootstrap/$file"
+                if (-not [IO.File]::Exists($sourceFile)) {
+                    if ($file -eq 'avrt.dll') { throw 'Use the complete manager ZIP with the Defilade mod loader for a fresh installation.' }
+                    continue
+                }
+                if ((Get-Hash $sourceFile) -ne $script:BootstrapFiles[$file]) { throw "Invalid bootstrap file: $file" }
+                [IO.File]::Copy($sourceFile,(Join-Path $stage $file))
+                $support += $file
+            }
+            if ('avrt.dll' -in $support -and (Get-Hash (Join-Path $game 'Defilade.pck')) -ne $script:SupportedGameHash) {
+                throw 'The bundled mod loader targets a different Defilade build.'
+            }
             if ([IO.Directory]::Exists($target)) { [IO.Directory]::Move($target,$previous); $saved = $true }
             [IO.Directory]::Move($incoming,$target)
+            $installed = $true
+            foreach ($file in $support) {
+                [IO.File]::Move((Join-Path $stage $file),(Join-Path $game $file))
+                $installedSupport += $file
+            }
         } catch {
+            foreach ($file in $installedSupport) { [IO.File]::Delete((Join-Path $game $file)) }
+            if ($installed) { [IO.Directory]::Move($target,$incoming) }
             if ($saved -and -not [IO.Directory]::Exists($target)) { [IO.Directory]::Move($previous,$target) }
             throw
         } finally { Remove-WorkFolder $state $stage }
@@ -353,8 +409,7 @@ function Remove-DefiladeManager([string]$GamePath) {
         $receipts = @(Read-Receipts $game)
         $ids = @($script:ManagerId) + @($receipts | ForEach-Object { $_.folders })
         $roots = @($ids | Select-Object -Unique | ForEach-Object {
-            Validate-Id $_
-            $path = Get-SafeChild $mods $_
+            $path = Get-ModDirectory $game $_
             if ([IO.Directory]::Exists($path)) { $path }
         })
         if (-not $roots.Count) { return }
@@ -376,7 +431,7 @@ function Remove-DefiladeManager([string]$GamePath) {
                     if ($entry.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw "Cannot archive a link: $($entry.FullName)" }
                     if (-not $entry.PSIsContainer) {
                         $relative = $entry.FullName.Substring($root.Length+1).Replace('\','/')
-                        $name = "mods/$leaf/$relative"
+                        $name = if ($leaf -eq $script:LocalizationFolder) { "$leaf/$relative" } else { "mods/$leaf/$relative" }
                         $sourceHashes[$name] = Get-Hash $entry.FullName
                         [void][IO.Compression.ZipFileExtensions]::CreateEntryFromFile($archive,$entry.FullName,$name)
                     }
@@ -584,11 +639,12 @@ function Install-DefiladeBatch([string]$GamePath, $Assets, $Archives, [int]$Menu
         }
         $modRoot = Join-Path $game 'mods'
         foreach ($folder in Get-ChildItem -LiteralPath $modRoot -Directory -ErrorAction SilentlyContinue) { $folders[$folder.Name] = $true }
+        if ([IO.Directory]::Exists((Get-ModDirectory $game $script:LocalizationId))) { $folders[$script:LocalizationId] = $true }
         # Dependencies being updated in this batch must precede their dependants.
         foreach ($package in $remaining) {
             foreach ($folder in $package.manifest.folders) {
                 if ($owners.ContainsKey($folder) -and $owners[$folder] -ne $package.manifest.id) { throw "Folder already belongs to another package: $folder" }
-                Assert-SafeDirectory (Get-SafeChild $modRoot $folder)
+                Assert-SafeDirectory (Get-ModDirectory $game $folder)
                 $owners[$folder] = $package.manifest.id
                 $folders.Remove($folder)
             }

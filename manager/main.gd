@@ -519,6 +519,8 @@ func _report_changes(action: String, results: Array) -> void:
 func _apply_runtime_change(result: Dictionary, action: String) -> bool:
 	var old: Dictionary = result.before if result.get("before") is Dictionary else {}
 	var next: Dictionary = result.after if result.get("after") is Dictionary else {}
+	if old.get("startup_only", false) or next.get("startup_only", false):
+		return false
 	if not next.is_empty() and not next.get("hot_reload", false):
 		return false
 	var folder := OS.get_executable_path().get_base_dir().path_join("mods").path_join(result.id)
