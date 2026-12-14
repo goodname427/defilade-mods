@@ -11,8 +11,9 @@ var _update: Label
 var _search: LineEdit
 var _repo: LineEdit
 var _catalog_count: Label
-var _details: Label
+var _details: RichTextLabel
 var _remote_buttons: Array[Button] = []
+var _local_buttons: Array[Button] = []
 var _catalog: Array[Dictionary] = []
 var _catalog_repository := ""
 var _catalog_pending := false
@@ -22,9 +23,13 @@ var _local_loaded := false
 var _picker: FileDialog
 var _config: Dictionary
 var _work := ""
-var _queue_dir := ""
-var _queue_process := -1
-var _pending := 0
+var _operation: AcceptDialog
+var _busy := false
+var _quit_enabled := true
+var _restart_required := {}
+var _descriptions := {}
+var _info_requests := {}
+var _info_failed := {}
 var _sequence := 0
 var _polled_once := false
 var _requests := {}
@@ -39,8 +44,7 @@ func _ready() -> void:
 		return
 	_config = data
 	_work = ProjectSettings.globalize_path("user://defilade_manager_%d_%d" % [OS.get_process_id(), Time.get_ticks_usec()])
-	_queue_dir = _work.path_join("queue")
-	if DirAccess.make_dir_recursive_absolute(_queue_dir) != OK:
+	if DirAccess.make_dir_recursive_absolute(_work) != OK:
 		return
 	_build_ui()
 
@@ -118,42 +122,56 @@ func _build_ui() -> void:
 	_catalog_count = Label.new()
 	remote.add_child(_catalog_count)
 	_remote = ItemList.new()
+	_remote.select_mode = ItemList.SELECT_MULTI
 	_remote.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	_remote.item_selected.connect(func(_index: int): _update_catalog_details())
+	_remote.multi_selected.connect(func(_index: int, _selected_now: bool): _update_catalog_details())
 	remote.add_child(_remote)
-	_details = Label.new()
-	_details.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_details = RichTextLabel.new()
+	_details.custom_minimum_size.y = 90
 	remote.add_child(_details)
 	var remote_actions := HBoxContainer.new()
 	remote.add_child(remote_actions)
+	_button(remote_actions, "全选结果", _select_all.bind(_remote))
 	_remote_buttons.append(_button(remote_actions, "仅下载", _remote_action.bind(true)))
 	_remote_buttons.append(_button(remote_actions, "安装或更新模组", _remote_action.bind(false)))
 	var local := VBoxContainer.new()
 	local.name = "本机模组"
 	tabs.add_child(local)
 	_local = ItemList.new()
+	_local.select_mode = ItemList.SELECT_MULTI
 	_local.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_local.multi_selected.connect(func(_index: int, _selected_now: bool): _update_local_buttons())
 	local.add_child(_local)
 	var local_actions := HBoxContainer.new()
 	local.add_child(local_actions)
 	_button(local_actions, "刷新", _refresh_local)
-	_button(local_actions, "启用", _local_action.bind("enable"))
-	_button(local_actions, "停用", _local_action.bind("disable"))
-	_button(local_actions, "卸载", _local_action.bind("remove"))
+	_button(local_actions, "全选", _select_all.bind(_local))
+	_local_buttons.append(_button(local_actions, "启用", _local_action.bind("enable")))
+	_local_buttons.append(_button(local_actions, "停用", _local_action.bind("disable")))
+	_local_buttons.append(_button(local_actions, "卸载", _local_action.bind("remove")))
 	_button(local_actions, "安装 ZIP", _choose_archive)
 	tabs.set_tab_title(0, "全部模组")
 	tabs.set_tab_title(1, "本机模组")
 	tabs.current_tab = 0
 	_status = Label.new()
 	_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_status.text = "安装、启停和卸载会在退出游戏后应用。"
+	_status.text = "Ctrl 多选，Shift 连选。操作完成后会提示生效状态。"
 	body.add_child(_status)
 	_picker = FileDialog.new()
 	_picker.access = FileDialog.ACCESS_FILESYSTEM
-	_picker.file_mode = FileDialog.FILE_MODE_OPEN_FILE
+	_picker.file_mode = FileDialog.FILE_MODE_OPEN_FILES
 	_picker.add_filter("*.zip", "Defilade 模组包")
-	_picker.file_selected.connect(func(path: String): _queue_job({"action": "archive", "path": path, "label": path.get_file()}))
+	_picker.files_selected.connect(func(paths: PackedStringArray): _start_operation({"action": "archive", "paths": Array(paths)}))
 	add_child(_picker)
+	_operation = AcceptDialog.new()
+	_operation.title = "正在处理模组"
+	_operation.dialog_close_on_escape = false
+	_operation.exclusive = true
+	_operation.transient = true
+	_operation.borderless = true
+	add_child(_operation)
+	_operation.get_ok_button().hide()
+	_update_local_buttons()
 	_panel.hide()
 	_entry.hide()
 
@@ -189,20 +207,20 @@ func _process(delta: float) -> void:
 		_request("version", {"action": "search", "query": "defilade_manager"})
 	for id: String in _requests.keys():
 		var record: Array = _requests[id]
+		var running := OS.is_process_running(record[3])
 		if FileAccess.file_exists(record[1]):
 			var response: Variant = JSON.parse_string(FileAccess.get_file_as_string(record[1]))
 			if response is Dictionary:
-				_complete(record[0], response)
+				_complete(record[0], response, record[4])
+			else:
+				_complete(record[0], {"ok": false, "error": "管理脚本返回了无效结果。"}, record[4])
 			DirAccess.remove_absolute(record[1])
 			DirAccess.remove_absolute(record[2])
 			_requests.erase(id)
-		elif not OS.is_process_running(record[3]):
+		elif not running:
 			DirAccess.remove_absolute(record[2])
 			_requests.erase(id)
-			if record[0] != "version":
-				if record[0] == "remote":
-					_finish_catalog_refresh()
-				_status.text = "模组管理脚本未返回结果。"
+			_complete(record[0], {"ok": false, "error": "模组管理脚本未返回结果。"}, record[4])
 
 
 func _refresh_local() -> void:
@@ -238,14 +256,15 @@ func _finish_catalog_refresh() -> void:
 
 
 func _render_catalog() -> void:
-	var selected_id: String = _selected(_remote).get("id", "")
+	var selected_ids := _selected_ids(_remote)
 	var filter := _search.text.strip_edges()
 	_remote.clear()
-	var selected_index := -1
 	for row: Dictionary in _catalog:
 		var id: String = row.id
-		var title: String = row.get("title", id)
-		if not filter.is_empty() and not (title + " " + id + " " + str(row.get("description", ""))).containsn(filter):
+		var info: Dictionary = _descriptions.get(row.get("info_digest", ""), {})
+		var title: String = info.get("title", row.get("title", id))
+		var terms := "%s %s %s %s" % [title, id, info.get("description", row.get("description", "")), " ".join(info.get("authors", []))]
+		if not filter.is_empty() and not terms.containsn(filter):
 			continue
 		var local: Dictionary = _installed.get(id, {})
 		var state := "未安装" if _local_loaded else "查询本机状态…"
@@ -253,13 +272,12 @@ func _render_catalog() -> void:
 			state = "已启用" if local.enabled else "已停用"
 			if not str(local.version).is_empty() and _newer(row.version, local.version):
 				state += " · 有更新"
+		if _restart_required.has(id):
+			state += " · 待重启"
 		var index := _remote.add_item("%s  %s  ·  %s" % [title, row.version, state])
 		_remote.set_item_metadata(index, row)
-		if id == selected_id:
-			selected_index = index
-	if _remote.item_count > 0:
-		_remote.select(maxi(0, selected_index))
-		_remote.ensure_current_is_visible()
+		if selected_ids.has(id):
+			_remote.select(index, false)
 	var sync := "同步中…" if _catalog_pending else "已同步"
 	if not _catalog_pending and not _catalog_synced:
 		sync = "尚未同步" if _catalog.is_empty() else "上次同步的目录"
@@ -268,57 +286,92 @@ func _render_catalog() -> void:
 
 
 func _update_catalog_details() -> void:
-	var item := _selected(_remote)
-	var available := int(item.get("asset_id", 0)) > 0
+	var items := _selected(_remote)
+	var available := not items.is_empty()
+	for item: Dictionary in items:
+		available = available and int(item.get("asset_id", 0)) > 0
 	for button: Button in _remote_buttons:
-		button.disabled = not available
-	if item.is_empty():
-		if not _catalog.is_empty():
+		button.disabled = _busy or not available
+	if items.size() > 1:
+		_details.text = "已选 %d 个模组。单选可查看作者、版本和说明。" % items.size()
+	elif items.is_empty():
+		if _remote.item_count > 0:
+			_details.text = "选择模组查看详情。Ctrl 多选，Shift 连选。"
+		elif not _catalog.is_empty():
 			_details.text = "没有符合条件的模组。"
 		elif _catalog_synced:
 			_details.text = "该仓库暂无可安装的模组。"
 		else:
 			_details.text = "正在加载目录…" if _catalog_pending else "刷新目录以浏览模组。"
 	else:
-		var description: String = item.get("description", "")
-		_details.text = str(item.id) if description.is_empty() else "%s  ·  %s" % [item.id, description]
+		var item := items[0]
+		var key: String = str(item.get("info_digest", "") if item.get("info_digest") else "")
+		var info: Dictionary = _descriptions.get(key, {})
+		var author := "、".join(info.get("authors", []))
+		var title: String = info.get("title", item.get("title", item.id))
+		var description: String = info.get("description", item.get("description", ""))
+		if not key.is_empty() and not _descriptions.has(key):
+			if not _info_requests.has(key) and not _info_failed.has(key):
+				if _request("info", {"action": "info", "asset": item}, key):
+					_info_requests[key] = true
+				else:
+					_info_failed[key] = true
+			if description.is_empty():
+				description = "说明加载失败，可刷新重试。" if _info_failed.has(key) else "正在读取发布说明…"
+		var version := "%s  %s" % [title, item.version]
+		if not author.is_empty():
+			version += "  ·  作者 %s" % author
+		elif not str(info.get("maintainer", "")).is_empty():
+			version += "  ·  维护者 %s" % info.maintainer
+		if info.get("hot_reload", false):
+			version += "  ·  支持热重载"
+		_details.text = "%s\n%s" % [version, description if not description.is_empty() else "发布者未提供说明。"]
 
 
-func _selected(list: ItemList) -> Dictionary:
-	var selected := list.get_selected_items()
-	return {} if selected.is_empty() else list.get_item_metadata(selected[0])
+func _selected(list: ItemList) -> Array[Dictionary]:
+	var rows: Array[Dictionary] = []
+	for index: int in list.get_selected_items():
+		rows.append(list.get_item_metadata(index))
+	return rows
+
+
+func _selected_ids(list: ItemList) -> Dictionary:
+	var ids := {}
+	for row: Dictionary in _selected(list):
+		ids[row.id] = true
+	return ids
+
+
+func _select_all(list: ItemList) -> void:
+	for index: int in list.item_count:
+		list.select(index, false)
+	_update_catalog_details()
+	_update_local_buttons()
+
+
+func _update_local_buttons() -> void:
+	var disabled := _busy or _local.get_selected_items().is_empty()
+	for button: Button in _local_buttons:
+		button.disabled = disabled
 
 
 func _local_action(action: String) -> void:
-	var item := _selected(_local)
-	if item.is_empty():
-		_status.text = "先选一个本机模组。"
-		return
-	_queue_job({"action": action, "id": item.id, "label": item.title})
+	var ids := _selected_ids(_local).keys()
+	if not ids.is_empty():
+		_start_operation({"action": action, "ids": ids})
 
 
 func _remote_action(download: bool) -> void:
-	var item := _selected(_remote)
-	if item.is_empty():
-		_status.text = "先选一个发行包。"
-		return
-	if int(item.get("asset_id", 0)) <= 0:
-		_status.text = "请先刷新目录，再下载或安装模组。"
-		return
-	var job := {"action": "download" if download else "release", "id": item.id, "version": item.version,
-		"repository": item.repository, "query": item.id, "label": "%s %s" % [item.id, item.version]}
-	if download:
-		_status.text = "正在下载并校验…"
-		_request("download", job)
-	else:
-		_queue_job(job)
+	var items := _selected(_remote)
+	if not items.is_empty():
+		_start_operation({"action": "download" if download else "release", "assets": items})
 
 
 func _choose_archive() -> void:
 	_picker.popup_centered_ratio(0.7)
 
 
-func _request(kind: String, task: Dictionary) -> bool:
+func _request(kind: String, task: Dictionary, context := "") -> bool:
 	_sequence += 1
 	var id := str(_sequence)
 	var input := _work.path_join(id + ".request.json")
@@ -330,35 +383,38 @@ func _request(kind: String, task: Dictionary) -> bool:
 	if pid <= 0:
 		_status.text = "模组管理脚本未能启动。"
 		return false
-	_requests[id] = [kind, reply, input, pid]
+	_requests[id] = [kind, reply, input, pid, context]
 	return true
 
 
-func _queue_job(task: Dictionary) -> void:
+func _start_operation(task: Dictionary) -> void:
+	if _busy:
+		return
 	var network := load("res://scripts/core/net.gd") as Script
-	if network != null and int(network.get("role")) != int(network.get_script_constant_map().Role.OFF):
-		_status.text = "退出联机房间后再修改模组。"
+	if task.action != "download":
+		var game := get_tree().current_scene
+		if not is_instance_valid(game) or not game.has_method("net_build_match") or not is_instance_valid(game.get("tester_menu")):
+			_status.text = "返回主菜单后再修改模组。"
+			return
+		if network != null and int(network.get("role")) != int(network.get_script_constant_map().Role.OFF):
+			_status.text = "退出联机房间后再修改模组。"
+			return
+	if not _request("download" if task.action == "download" else "apply", task):
 		return
-	_sequence += 1
-	var path := _queue_dir.path_join("job-%010d.json" % _sequence)
-	if not _write_json(path, task):
-		_status.text = "无法保存模组操作。"
-		return
-	if _queue_process <= 0 or not OS.is_process_running(_queue_process):
-		_queue_process = _launch(["-Mode", "Queue", "-Queue", _queue_dir, "-GamePid", str(OS.get_process_id())])
-	if _queue_process <= 0:
-		DirAccess.remove_absolute(path)
-		_status.text = "模组管理脚本未能启动。"
-		return
-	_pending += 1
-	_status.text = "已排队 %d 项。退出游戏后应用，重开可查看结果。" % _pending
+	_busy = true
+	_quit_enabled = get_tree().auto_accept_quit
+	get_tree().auto_accept_quit = false
+	_operation.dialog_text = "正在下载、校验并安装所选模组…" if task.action == "release" else "正在处理所选模组…"
+	_operation.popup_centered(Vector2i(390, 110))
+	_update_local_buttons()
+	_update_catalog_details()
 
 
 func _launch(extra: Array) -> int:
 	var shell := OS.get_environment("SystemRoot").path_join("System32/WindowsPowerShell/v1.0/powershell.exe")
 	var folder: String = get_script().resource_path.get_base_dir()
 	var arguments := PackedStringArray(["-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-ExecutionPolicy", "Bypass",
-		"-File", folder.path_join("GameBridge.ps1"), "-GamePath", OS.get_executable_path().get_base_dir()])
+		"-File", folder.path_join("GameBridge.ps1"), "-GamePath", OS.get_executable_path().get_base_dir(), "-GamePid", str(OS.get_process_id())])
 	arguments.append_array(PackedStringArray(extra))
 	return OS.create_process(shell, arguments, false)
 
@@ -372,7 +428,21 @@ func _write_json(path: String, value: Dictionary) -> bool:
 	return DirAccess.rename_absolute(path + ".tmp", path) == OK
 
 
-func _complete(kind: String, response: Dictionary) -> void:
+func _complete(kind: String, response: Dictionary, context := "") -> void:
+	if kind == "apply" or kind == "download":
+		_busy = false
+		_operation.hide()
+		get_tree().auto_accept_quit = _quit_enabled
+		_update_local_buttons()
+		_update_catalog_details()
+	if kind == "info":
+		_info_requests.erase(context)
+		if response.ok:
+			_descriptions[context] = response.data
+		else:
+			_info_failed[context] = true
+		_update_catalog_details()
+		return
 	if not response.ok:
 		if kind == "remote":
 			_finish_catalog_refresh()
@@ -383,19 +453,23 @@ func _complete(kind: String, response: Dictionary) -> void:
 	match kind:
 		"local":
 			_local_loaded = true
+			var selected_ids := _selected_ids(_local)
 			_local.clear()
 			_installed.clear()
 			for row: Dictionary in data.get("mods", []):
 				_installed[row.id] = row
-				var index := _local.add_item("%s  %s  ·  %s" % [row.title, row.version, "启用" if row.enabled else "停用"])
+				var state := "启用" if row.enabled else "停用"
+				if _restart_required.has(row.id):
+					state += " · 待重启"
+				var index := _local.add_item("%s  %s  ·  %s" % [row.title, row.version, state])
 				_local.set_item_metadata(index, row)
+				if selected_ids.has(row.id):
+					_local.select(index, false)
+			_update_local_buttons()
 			_render_catalog()
-			var last: Variant = data.get("last")
-			if _pending == 0 and last is Dictionary and not last.get("results", []).is_empty():
-				var failed: Array = last.results.filter(func(row: Dictionary): return not row.ok)
-				_status.text = "上次已应用 %d 项操作。" % last.results.size() if failed.is_empty() else "上次有操作未完成：%s" % str(failed[0].error).left(180)
 		"remote":
 			_catalog.clear()
+			_info_failed.clear()
 			for row: Dictionary in data:
 				if row.id == "defilade_manager":
 					continue
@@ -409,7 +483,83 @@ func _complete(kind: String, response: Dictionary) -> void:
 					_update.text = "管理器 %s 可用。退出游戏后运行 Update Manager.cmd。" % row.version
 					_entry.text = "模组管理 · 有更新"
 		"download":
-			_status.text = "已下载并校验：%s" % data
+			var failed: Array = data.filter(func(row: Dictionary): return not row.ok)
+			_status.text = "已下载并校验 %d 个模组。" % (data.size() - failed.size())
+			if not failed.is_empty():
+				_status.text += " %s 下载失败：%s" % [failed[0].id, str(failed[0].error).left(170)]
+		"apply":
+			_report_changes(data.action, data.results)
+			_refresh_local()
+
+
+func _report_changes(action: String, results: Array) -> void:
+	var live := 0
+	var restart := 0
+	var error := ""
+	for result: Dictionary in results:
+		if not result.ok:
+			if error.is_empty():
+				error = "%s：%s" % [result.id, str(result.error).left(165)]
+			continue
+		if _apply_runtime_change(result, action):
+			_restart_required.erase(result.id)
+			live += 1
+		else:
+			_restart_required[result.id] = true
+			restart += 1
+	_status.text = "已完成 %d 项。" % (live + restart)
+	if live > 0:
+		_status.text += " %d 项已在本次游戏生效。" % live
+	if restart > 0:
+		_status.text += " %d 项重启后加载。现在退出可立即重开。" % restart
+	if not error.is_empty():
+		_status.text += " 操作失败：%s" % error
+
+
+func _apply_runtime_change(result: Dictionary, action: String) -> bool:
+	var old: Dictionary = result.before if result.get("before") is Dictionary else {}
+	var next: Dictionary = result.after if result.get("after") is Dictionary else {}
+	if not next.is_empty() and not next.get("hot_reload", false):
+		return false
+	var folder := OS.get_executable_path().get_base_dir().path_join("mods").path_join(result.id)
+	var entry := folder.path_join("main.gd")
+	var root := get_tree().root
+	var active: Array[Node] = []
+	for child: Node in root.get_children():
+		var script: Script = child.get_script() as Script
+		if script != null and ProjectSettings.globalize_path(script.resource_path).get_base_dir().simplify_path().nocasecmp_to(folder.simplify_path()) == 0:
+			active.append(child)
+	# An already-loaded legacy package can adopt hot reload if its exact entry script is unchanged.
+	if old.get("enabled", false) and not old.get("hot_reload", false):
+		if active.is_empty() or not next.get("hot_reload", false):
+			return false
+		var source := FileAccess.get_file_as_string(entry).replace("\r\n", "\n")
+		for child: Node in active:
+			var prior: Script = child.get_script() as Script
+			if source.is_empty() or prior.source_code.replace("\r\n", "\n") != source:
+				return false
+	var should_run: bool = next.get("enabled", false)
+	if active.is_empty() and not should_run:
+		return not _restart_required.has(result.id)
+	if not active.is_empty() and not old.get("hot_reload", false) and not old.get("enabled", false):
+		return false
+	if action == "enable" and not active.is_empty():
+		return not _restart_required.has(result.id)
+	var replacement: Node
+	if should_run:
+		var script := ResourceLoader.load(entry, "GDScript", ResourceLoader.CACHE_MODE_IGNORE) as Script
+		if script == null or not script.can_instantiate() or not ClassDB.is_parent_class(script.get_instance_base_type(), &"Node"):
+			return false
+		replacement = script.new() as Node
+		if replacement == null:
+			return false
+	for node: Node in active:
+		root.remove_child(node)
+		node.queue_free()
+	if replacement != null:
+		replacement.name = "ModManagerLive_" + str(result.id)
+		root.add_child(replacement)
+	return true
 
 
 func _newer(candidate: String, installed: String) -> bool:
