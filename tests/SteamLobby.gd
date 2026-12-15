@@ -63,27 +63,80 @@ func _check(menu, adapter) -> bool:
 	await get_tree().process_frame
 	if adapter._page != page:
 		return false
-	# Frontlines, Skirmish RTS, then the registered provider.
-	for i in 2:
-		adapter._row("set:game").pressed.emit()
+	# Enter from a non-cooperative RTS layout. Offer one explicit correction.
+	adapter._row("set:game").pressed.emit()
+	var rts = load("res://scripts/modes/rts_lobby.gd")
+	rts.set_layout(lb, Vector2i(3, 1))
+	adapter._row("set:game").pressed.emit()
+	adapter._row("set:teams").pressed.emit()
+	if rts.layout(lb) != Vector2i(2, 2):
+		return false
+	lb.seats.w1 = 11
+	lb.seats.w2 = 22
+	lb.seats.e1 = 0
+	lb.seats.e2 = 0
+	# Restore the test players to the same side after native reseating.
+	adapter._fill_opponent()
+	if rts.bots_on(lb, 1) != 1:
+		return false
+	page.rebuild()
 	if adapter._row("set:game").get_meta("value").text != "僵尸求生" or not page.primary().disabled:
+		return false
+	if not _layouts(adapter._settings.get_script()):
+		return false
+	for key in ["set:west", "colour", "set:fog of war", "set:armycap", "set:password"]:
+		if not adapter._row(key).is_visible_in_tree():
+			return false
+	for key in ["set:east", "set:tickets", "set:ai supply"]:
+		if adapter._row(key) and adapter._row(key).is_visible_in_tree():
+			return false
+	for faction in [1, 2, 0]:
+		adapter._row("set:west").pressed.emit()
+		adapter._row("set:fog of war").pressed.emit()
+		var cfg = rts.lobby_config(get_tree().current_scene, lb, true)
+		if cfg.faction_of(0) != faction or cfg.rts_fog != (lb.fog_level() != 0) or cfg.black_fog != (lb.fog_level() == 2):
+			return false
+	if not adapter._row("set:teams").disabled:
 		return false
 	adapter._row("set:mode").pressed.emit()
 	var rows = page.get("_match_rows")
-	if not rows.is_ancestor_of(adapter._quick) or not rows.is_ancestor_of(adapter._settings):
+	if not rows.is_ancestor_of(adapter._settings):
+		return false
+	if not adapter._settings.find_child("prep", true, false).is_visible_in_tree():
 		return false
 	adjust(adapter, "prep", "ui_left", 18)
+	adapter._settings.entry.pressed.emit()
+	if not adapter._settings.find_child("starting_supply", true, false).is_visible_in_tree():
+		return false
 	adjust(adapter, "starting_supply", "ui_right", 21)
 	await get_tree().create_timer(0.6).timeout
 	if adapter._rules.prep != 15 or adapter._rules.starting_supply != 910:
 		return false
+	if not adapter._settings.details.visible:
+		return false
 	link.my_id = 22
 	page.rebuild()
-	var field = adapter._quick.find_child("prep", true, false)
+	adapter._settings.show_details(false)
+	var field = adapter._settings.find_child("prep", true, false)
 	if not field.get_meta("value").text.begins_with("15 ") or field.focus_mode != Control.FOCUS_NONE:
 		return false
 	page.primary().pressed.emit()
 	if not lb.is_ready(22) or not adapter._armed_lobby:
+		return false
+	link.my_id = 11
+	page.rebuild()
+	if page.primary().disabled:
+		return false
+	adapter._settings.show_details(false)
+	adapter._row("set:west").pressed.emit()
+	if not page.primary().disabled:
+		return false
+	link.my_id = 22
+	page.rebuild()
+	if lb.is_ready(22):
+		page.primary().pressed.emit()
+	page.primary().pressed.emit()
+	if not adapter._armed_lobby:
 		return false
 	var key: String = link.data.dpm_game
 	link.data.dpm_game = key.get_slice(":", 0) + ":0:123"
@@ -99,10 +152,60 @@ func _check(menu, adapter) -> bool:
 	page.free()
 	lb.free()
 	link.free()
-	return restored
+	if not restored:
+		return false
+	var modes = Engine.get_meta("defilade_play_modes")
+	menu._open_single()
+	modes._cards[0].get_child(0).pressed.emit()
+	menu._pick_map(0)
+	await get_tree().process_frame
+	await get_tree().process_frame
+	for button in menu._side_buttons:
+		if not button.is_visible_in_tree():
+			return false
+		button.pressed.emit()
+	if menu.faction_idx != 2 or menu._enemy_btn.is_visible_in_tree() or not menu._fog_btn.is_visible_in_tree():
+		return false
+	modes._custom.entry.pressed.emit()
+	modes._custom._select(2, "")
+	modes._custom._select(3, "丧尸种类")
+	if not modes._custom.find_child("crawler", true, false).is_visible_in_tree():
+		return false
+	modes._custom.show_details(false)
+	menu._close_side()
+	menu._close_maps()
+	await get_tree().process_frame
+	menu._play_btn.pressed.emit()
+	menu._pick_map(0)
+	await get_tree().process_frame
+	return menu._enemy_btn.is_visible_in_tree() and menu._rules_btn.is_visible_in_tree() and menu._start_btn.pressed.is_connected(Callable(menu, "_start_match"))
+
+
+# Exercise a second provider shape without requiring another installed mod.
+func _layouts(script) -> bool:
+	for policy in [{}, {"sections":{"全部":["a","b","c"]}}, {"inline":["b"],"sections":{"进阶":["a","b"]}}]:
+		var view = script.new()
+		var fields = {"a":Button.new(), "b":Button.new(), "c":Button.new()}
+		view.build(fields, policy, {}, true)
+		add_child(view)
+		var flat = not policy.has("sections")
+		var all_nested = not flat and not policy.has("inline")
+		var ok = (view.entry == null) == flat
+		ok = ok and fields.a.is_visible_in_tree() == flat
+		ok = ok and fields.b.is_visible_in_tree() == (not all_nested)
+		ok = ok and fields.c.is_visible_in_tree() == (not all_nested)
+		if not flat:
+			view.entry.pressed.emit()
+			ok = ok and fields.a.is_visible_in_tree() and fields.b.is_visible_in_tree() == all_nested
+			view.show_details(false)
+		view.free()
+		if not ok:
+			return false
+	return true
+
 
 func adjust(adapter, key: String, action: String, count: int) -> void:
-	var row: Button = adapter._quick.find_child(key, true, false)
+	var row: Button = adapter._settings.find_child(key, true, false)
 	var event := InputEventAction.new()
 	event.action = action
 	event.pressed = true

@@ -1,7 +1,7 @@
 extends CanvasLayer
 ## Solo simulation and opt-in modifiers for two players in a native private match.
-# Shared by solo and training. Leave room for the native two-player roster.
-const ENTRY_POSITION := Vector2(104, 224)
+var _top_row: Script
+var _menu_button: Button
 const ACTIONS := {"small": "补给 +250", "large": "补给 +1000", "men": "人力补至上限", "tickets": "己方票数 +50"}
 var _consent: Button
 var _mine := false
@@ -50,12 +50,9 @@ func _ready() -> void:
 func _build_ui() -> void:
 	var style: Script = load("res://scripts/ui/menu_style.gd")
 	_entry = Button.new()
-	style.call("chip", _entry, "修改器")
-	_entry.custom_minimum_size = Vector2(96, 32)
+	_top_row = load("res://scripts/ui/top_row.gd")
 	_entry.name = "SoloTrainer"
 	add_child(_entry)
-	# Keep clear of both the top menu and the vertical squad shortcuts.
-	_entry.position = ENTRY_POSITION
 	_entry.tooltip_text = "单人遭遇战 · 当前玩家席位"
 	_entry.hide()
 	_panel = PanelContainer.new()
@@ -66,7 +63,6 @@ func _build_ui() -> void:
 		surface.bg_color.a = 0.94
 		_panel.add_theme_stylebox_override("panel", surface)
 	add_child(_panel)
-	_panel.position = ENTRY_POSITION + Vector2(0, 40)
 	var box := VBoxContainer.new()
 	box.add_theme_constant_override("separation", 6)
 	_panel.add_child(box)
@@ -89,7 +85,39 @@ func _build_ui() -> void:
 	close.pressed.connect(_panel.hide)
 	box.add_child(close)
 	_panel.hide()
-	_entry.pressed.connect(func(): _panel.visible = not _panel.visible)
+	_panel.resized.connect(_place_panel)
+	get_viewport().size_changed.connect(_place_panel)
+
+
+func _join_toolbar(game: Node) -> bool:
+	var source := game.get_node_or_null("PauseMenu/MenuButton") as Button
+	if not is_instance_valid(source):
+		return false
+	if source != _menu_button:
+		_menu_button = source
+		_entry.queue_free()
+		# Match the game's menu chip without copying its signals, shortcuts or scripts.
+		_entry = source.duplicate(0) as Button
+		_entry.name = "MatchTrainer"
+		_entry.text = "修改器"
+		_entry.tooltip_text = _title.text
+		_entry.shortcut = null
+		_entry.disabled = false
+		_entry.hide()
+		add_child(_entry)
+		_entry.pressed.connect(func(): _panel.visible = not _panel.visible)
+		_entry.item_rect_changed.connect(_place_panel)
+		_top_row.call("join", _entry, int(_top_row.get_script_constant_map().PAUSE) + 1)
+	if _entry.size != source.size:
+		_entry.size = source.size
+	return source.is_visible_in_tree()
+
+
+func _place_panel() -> void:
+	var rect := _entry.get_global_rect()
+	var edge := get_viewport().get_visible_rect().end
+	var gap := float(_top_row.get_script_constant_map().GAP)
+	_panel.position = Vector2(minf(rect.position.x, edge.x - _panel.size.x - gap), rect.end.y + gap).max(Vector2.ZERO)
 
 
 # No separate game mode. Consent applies to the current two-person direct
@@ -237,7 +265,10 @@ func _process(_delta: float) -> void:
 		return
 	var help: Node = game.get("command").get("_help_panel")
 	var help_open: bool = is_instance_valid(help) and help.call("is_open")
-	_entry.visible = not game.get("_noinput") and not get_tree().paused and not help_open and not game.get("hud").get("panels_tucked")
+	var show_entry: bool = _join_toolbar(game) and not game.get("_noinput") and not get_tree().paused and not help_open and not game.get("hud").get("panels_tucked")
+	if _entry.visible != show_entry:
+		_entry.visible = show_entry
+		_top_row.call("ask")
 	if not _entry.visible:
 		_panel.hide()
 	_consent.visible = is_instance_valid(_room_session)

@@ -2,8 +2,8 @@ extends CanvasLayer
 
 const HOVER_DELAY := 0.35
 const MARGIN := 12.0
-const GAP := 9.0
-const BODY_WIDTH := 284.0
+const GAP := 20.0
+const BODY_WIDTH := 312.0
 const INSET := 12.0
 
 var _tip: PanelContainer
@@ -20,11 +20,20 @@ func _ready() -> void:
 	_tip.name = "UnitDescription"
 	_tip.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	var style: Script = load("res://scripts/ui/menu_style.gd")
-	if not style or not style.has_method("pane_panel") or not style.has_method("heading") or not style.has_method("hint"):
+	if not style or not style.has_method("heading") or not style.has_method("hint"):
 		_tip.free()
 		set_process(false)
 		return
-	style.call("pane_panel", _tip, INSET)
+	# Use a local dark surface so the map cannot wash out the menu text.
+	var box := StyleBoxFlat.new()
+	box.set_content_margin_all(INSET)
+	box.set_corner_radius_all(4)
+	box.bg_color = Color("131617f5")
+	box.set_border_width_all(1)
+	box.border_color = Color("67665f")
+	box.shadow_size = 4
+	box.shadow_color = Color(0, 0, 0, 0.4)
+	_tip.add_theme_stylebox_override("panel", box)
 	add_child(_tip)
 	_tip.hide()
 	var copy := VBoxContainer.new()
@@ -33,6 +42,11 @@ func _ready() -> void:
 	_tip.add_child(copy)
 	_title = style.call("heading", "")
 	_body = style.call("hint", "")
+	_title.add_theme_color_override("font_color", Color("f4dca8"))
+	_title.add_theme_font_size_override("font_size", 19)
+	_body.add_theme_color_override("font_color", Color("f8f8f5"))
+	_body.add_theme_font_size_override("font_size", 17)
+	_body.add_theme_constant_override("line_spacing", 3)
 	for label in [_title, _body]:
 		label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		label.auto_translate_mode = Node.AUTO_TRANSLATE_MODE_DISABLED
@@ -85,20 +99,24 @@ func _update_hover(hovered: Control, delta: float) -> void:
 
 func _place(card: BaseButton) -> void:
 	var bounds := get_viewport().get_visible_rect()
-	var width := minf(BODY_WIDTH, maxf(1.0, bounds.size.x - 2.0 * (MARGIN + INSET)))
+	# Anchor every column outside the grid and shrink to the wider free side.
+	var grid := card.get_parent_control()
+	var area := grid.get_global_transform_with_canvas() * Rect2(Vector2.ZERO, grid.size)
+	var left := area.position.x - bounds.position.x
+	var right := bounds.end.x - area.end.x
+	var available := maxf(left, right) - MARGIN - GAP - 2.0 * INSET
+	var width := clampf(available, 1.0, BODY_WIDTH)
 	if _body.custom_minimum_size.x != width:
 		_title.custom_minimum_size.x = width
 		_body.custom_minimum_size.x = width
 		_title.size.x = width
 		_body.size.x = width
-	var transform := card.get_global_transform_with_canvas()
-	var near := transform * Vector2.ZERO
-	var far := transform * card.size
+	var near := card.get_global_transform_with_canvas() * Vector2.ZERO
 	_tip.reset_size()
 	var tip_size := _tip.size
-	var x := near.x - tip_size.x - GAP
-	if x < bounds.position.x + MARGIN:
-		x = far.x + GAP
+	var x := area.position.x - tip_size.x - GAP
+	if right > left:
+		x = area.end.x + GAP
 	_tip.position = Vector2(
 		clampf(x, bounds.position.x + MARGIN, maxf(bounds.position.x + MARGIN, bounds.end.x - MARGIN - tip_size.x)),
 		clampf(near.y, bounds.position.y + MARGIN, maxf(bounds.position.y + MARGIN, bounds.end.y - MARGIN - tip_size.y))

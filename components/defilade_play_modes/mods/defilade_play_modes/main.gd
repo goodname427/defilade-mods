@@ -6,6 +6,10 @@ var _menu: CanvasLayer
 var _cards: Array[Control] = []
 var _saved := {}
 var _custom: Control
+var _folded: Array[Control] = []
+var _preset: Button
+var _start_text: String
+var _start_disabled: bool
 var _selected: Node
 var _option := 0
 var _dirty := true
@@ -55,11 +59,14 @@ func _process(_delta: float) -> void:
 		_menu = menu
 		_cards.clear()
 		_saved.clear()
+		_folded.clear()
 		_selected = null
 		_starting = false
 		_dirty = true
 		var single: Control = menu.get("_single_page")
 		single.visibility_changed.connect(_restore.bind(single))
+		var side: Control = menu.get("_side_page")
+		side.visibility_changed.connect(_sync_side, CONNECT_DEFERRED)
 		var main: Control = menu.get("_main_page")
 		main.visibility_changed.connect(_restore.bind(main))
 		var host_page: Control = menu.get("_host_page")
@@ -110,10 +117,9 @@ func _rebuild() -> void:
 			_cards.append(card)
 
 
-# Only the custom flow replaces controls. Keep the native play signal, seat
-# configuration, skirmish rules and every original mode button intact.
-func _choose(host: Node, option: int, title: String, hosting := false) -> void:
-	if not is_instance_valid(host) or not _saved.is_empty():
+# Keep the game's side page and native controls. Providers only declare exceptions.
+func _choose(host: Node, option: int, _title: String, hosting := false) -> void:
+	if not is_instance_valid(host) or is_instance_valid(_selected):
 		return
 	if not hosting and int(load("res://scripts/core/net.gd").get("role")) != 0:
 		return
@@ -122,60 +128,128 @@ func _choose(host: Node, option: int, title: String, hosting := false) -> void:
 	_option = option
 	_menu.call("_on_play")
 	var page: VBoxContainer = _menu.get("_side_page")
-	var size_row: Control = _menu.get("_size_btn")
-	var size_note: Control = _menu.get("_size_note")
+	var policy: Dictionary = host.call("match_policy", option) if host.has_method("match_policy") else {}
+	var skip: Array = policy.get("solo_hide", [])
+	# Before match_rows, providers supplied a complete, self-contained form.
+	var legacy := not host.has_method("match_rows") and host.has_method("setup_options")
+	if legacy:
+		skip = ["enemy", "ai", "spectate"]
+	var start: Button = _menu.get("_start_btn")
+	var rules: Button = _menu.get("_rules_btn")
+	var watch: Control = _menu.get("_watch_note")
 	for child: Control in page.get_children():
-		if child == size_row or child == size_note.get_parent():
-			continue
-		_saved[child] = child.visible
-		child.hide()
-	_custom = VBoxContainer.new()
-	_custom.name = "CustomModeOptions"
-	_custom.add_theme_constant_override("separation", 10)
-	page.add_child(_custom)
-	var style := load("res://scripts/ui/menu_style.gd") as Script
-	if _hosting:
-		_custom.add_child(style.call("heading", title))
-		_custom.add_child(style.call("hint", host.call("room_hint")))
-	if host.has_method("setup_options"):
-		if not _hosting:
-			_custom.add_child(style.call("heading", title))
-		var scroll := ScrollContainer.new()
-		scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
-		scroll.follow_focus = true
-		_custom.add_child(scroll)
-		var settings: Control = host.call("setup_room_options") if _hosting and host.has_method("setup_room_options") else host.call("setup_options")
-		settings.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		scroll.add_child(settings)
-		_fit(scroll)
-		scroll.resized.connect(_fit.bind(scroll))
-	var actions := HBoxContainer.new()
-	_custom.add_child(actions)
-	var parts := load("res://scripts/ui/lobby_parts.gd") as Script
-	var start: Button = parts.call("plate", "开始对局", true, _start, 252.0)
-	start.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	actions.add_child(start)
-	if _hosting:
+		var hidden := false
+		if "enemy" in skip:
+			hidden = child == _menu.get("_enemy_btn") or child == _menu.get("_enemy_note").get_parent()
+		if "ai" in skip and child == _menu.get("_seats_btn").get_parent():
+			hidden = true
+		if "spectate" in skip and (child == watch.get_parent() or (child is Button and child.pressed.is_connected(Callable(_menu, "_pick_spectate")))):
+			hidden = true
+		if hidden:
+			_save_hide(child)
+	if host.has_method("match_rows") or host.has_method("setup_options"):
+		if host.has_method("match_rows"):
+			_custom = preload("settings.gd").new()
+			_custom.call("build", host.call("match_rows", option, hosting, {}, true), policy, {}, true)
+			_custom.connect("details_changed", _details)
+		else:
+			var form: Control = host.call("setup_room_options") if hosting and host.has_method("setup_room_options") else host.call("setup_options")
+			var scroll := ScrollContainer.new()
+			scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+			scroll.follow_focus = true
+			scroll.custom_minimum_size.y = 165
+			form.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			scroll.add_child(form)
+			_custom = scroll
+			_save_hide(rules)
+			_save_hide(_menu.get("_rules_note").get_parent())
+		_custom.name = "CustomModeOptions"
+		page.add_child(_custom)
+		page.move_child(_custom, watch.get_parent().get_index())
+		_preset = _custom.get_node_or_null("presets") if not legacy else null
+		if _preset:
+			_save_hide(rules)
+			_save_hide(_menu.get("_rules_note").get_parent())
+			_preset.reparent(page, false)
+			page.move_child(_preset, rules.get_index())
+	var native := Callable(_menu, "_start_match")
+	if start.pressed.is_connected(native):
+		start.pressed.disconnect(native)
+		start.pressed.connect(_start)
+	_start_text = start.text
+	_start_disabled = start.disabled
+	if hosting:
 		room.track_start(start)
-	var back: Button = parts.call("plate", "返回", false, Callable(_menu, "_close_side"), 96.0)
-	actions.add_child(back)
+	_sync_side.call_deferred()
 
 
-func _fit(scroll: ScrollContainer) -> void:
-	scroll.custom_minimum_size.y = clampf(get_viewport().get_visible_rect().size.y * 0.40, 156, 570)
+func _save_hide(control: Control) -> void:
+	if not _saved.has(control):
+		_saved[control] = control.visible
+	control.hide()
+
+
+func _details(open: bool) -> void:
+	var page: Control = _menu.get("_side_page")
+	if open and _folded.is_empty():
+		_custom.custom_minimum_size.x = page.size.x
+		for child: Control in page.get_children():
+			if child != _custom and child != _preset and child.visible:
+				_folded.append(child)
+				child.hide()
+	elif not open:
+		_custom.custom_minimum_size.x = 0
+		for child in _folded:
+			child.show()
+		_folded.clear()
+	_sync_side()
+
+
+func _sync_side() -> void:
+	if not is_instance_valid(_selected):
+		return
+	for child in _saved:
+		child.hide()
+	var page: Control = _menu.get("_side_page")
+	if not page.is_visible_in_tree():
+		return
+	var buttons: Array = _menu.get("_buttons")
+	var before := buttons.duplicate()
+	buttons.clear()
+	for button: Button in page.find_children("*", "Button", true, false):
+		if button.is_visible_in_tree() and not button.disabled and button.focus_mode != Control.FOCUS_NONE and not button.get_parent() is Button:
+			buttons.append(button)
+	if buttons.is_empty():
+		buttons.assign(before)
+	else:
+		var i := buttons.find(get_viewport().gui_get_focus_owner())
+		_menu.set("_focus", maxi(0, i))
 
 
 func _restore(single: Control) -> void:
-	if not single.is_visible_in_tree():
+	if not single.is_visible_in_tree() or not is_instance_valid(_selected):
 		return
+	var start: Button = _menu.get("_start_btn")
+	if start.pressed.is_connected(_start):
+		start.pressed.disconnect(_start)
+		start.pressed.connect(Callable(_menu, "_start_match"))
+	if _hosting:
+		room.untrack_start()
+		start.text = _start_text
+		start.disabled = _start_disabled
+	for child in _folded:
+		child.show()
+	_folded.clear()
 	for child: Control in _saved:
 		if is_instance_valid(child):
 			child.visible = _saved[child]
 	_saved.clear()
-	if is_instance_valid(_custom):
-		_custom.hide()
-		_custom.queue_free()
-		_custom = null
+	for extra in [_custom, _preset]:
+		if is_instance_valid(extra):
+			extra.hide()
+			extra.queue_free()
+	_custom = null
+	_preset = null
 	_selected = null
 
 

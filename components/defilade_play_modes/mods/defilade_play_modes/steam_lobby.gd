@@ -12,9 +12,9 @@ var _net: Script
 var _modes := []
 var _page: Control
 var _lb: Node
-var _scroll: ScrollContainer
+var _folded: Array[Control] = []
 var _settings: Control
-var _quick: Control
+var _scroll: ScrollContainer
 var _draft_key := ""
 var _draft_lobby := 0
 var _start: Button
@@ -30,6 +30,8 @@ var _launched := false
 var _check_at := 0
 var _armed_lobby := 0
 var _armed_key := ""
+var _armed_rules := ""
+var _policy := {}
 var _bot_added := ""
 var _bot_lobby := 0
 
@@ -40,6 +42,7 @@ func _ready() -> void:
 	_host = load("res://scripts/core/lobby_host.gd")
 	_split = load("res://scripts/core/mp_split.gd")
 	_net = load("res://scripts/core/net.gd")
+	get_viewport().size_changed.connect(_fit_rows)
 
 
 func refresh(providers: Dictionary) -> void:
@@ -117,7 +120,7 @@ func _bind_rows() -> void:
 	if _lb.i_am_owner():
 		_replace(row, _next_game)
 	_selection = _lb.link.lobby_data(_lb.lobby, KEY)
-	if _armed_lobby and (_armed_key != _selection or _armed_lobby != _lb.lobby):
+	if _armed_lobby and (_armed_key != _selection or _armed_lobby != _lb.lobby or _armed_rules != _confirmation()):
 		_close()
 	if _selection.is_empty():
 		return
@@ -160,46 +163,104 @@ func _valid(index: int, preset: int) -> bool:
 
 
 func _inline_settings(provider: Node, mode: Button) -> void:
-	# Keep a single list inside LobbyPage's Match card, including its original
-	# rows. The scroll area is bounded so map, seats and chat stay in place.
 	var rows: VBoxContainer = _page.get("_match_rows")
 	var editing: bool = _lb.i_am_owner()
 	var factory := "lobby_editor" if editing else "lobby_view"
-	if not provider.has_method(factory) or not mode or rows.has_meta("dpm_rules"):
+	if not (provider.has_method("match_rows") or provider.has_method(factory)) or not mode or rows.has_meta("dpm_rules"):
 		return
 	rows.set_meta("dpm_rules", true)
 	var same_room: bool = _draft_lobby == _lb.lobby and _draft_key.get_slice(":", 0) == _selection.get_slice(":", 0)
-	var position := _scroll.scroll_vertical if same_room and is_instance_valid(_scroll) else 0
 	if not same_room or _draft_key != _selection or editing != _can_edit:
 		_draft = _rules.duplicate(true)
 	_draft_key = _selection
 	_draft_lobby = _lb.lobby
 	_can_edit = editing
-	var expanded: bool = same_room and is_instance_valid(_settings) and _settings.has_node("species") and _settings.get_node("species").visible
-	_settings = provider.call(factory, _draft)
-	if expanded and _settings.has_node("species_toggle"):
-		_settings.get_node("species_toggle").pressed.emit()
-	var ticket := _row("set:tickets")
-	if ticket:
-		ticket.hide()
-	rows.move_child(mode, 1)
+	# Preserve the game's ordering, including colour, factions, fog, cap and
+	# room options. Only hide rows explicitly superseded by the provider.
+	var option: int = _modes[_selected()].index
+	_policy = provider.call("match_policy", option) if provider.has_method("match_policy") else {}
+	for key in _policy.get("lobby_hide", []):
+		var unused := _row(key)
+		if unused:
+			unused.hide()
+	for key in _policy.get("lobby_labels", {}):
+		var field := _row(key)
+		if field:
+			field.text = _policy.lobby_labels[key]
 	var teams := _row("set:teams")
-	if teams:
-		rows.move_child(teams, 2)
-	_quick = _settings.get_node_or_null("common_rules")
-	if _quick:
-		_quick.reparent(rows, false)
-		rows.move_child(_quick, 3 if teams else 2)
+	if teams and _policy.has("layout"):
+		var layout: Vector2i = _policy.layout
+		if _rts.call("layout", _lb) == layout:
+			teams.disabled = true
+			teams.focus_mode = Control.FOCUS_NONE
+			teams.tooltip_text = "此玩法固定队伍规模"
+		elif editing:
+			teams.get_meta("value").text = "切换至 %dv%d  ›" % [layout.y, layout.y]
+			_replace(teams, _use_layout.bind(layout))
+	var state := {}
+	if same_room and is_instance_valid(_settings) and _settings.has_method("selection"):
+		state = _settings.call("selection")
+	if provider.has_method("match_rows"):
+		_settings = preload("settings.gd").new()
+		_settings.call("build", provider.call("match_rows", option, true, _draft, editing), _policy, state)
+		_settings.connect("details_changed", _details.bind(rows, mode))
+	else:
+		_settings = provider.call(factory, _draft)
 	rows.add_child(_settings)
+	var run := _row("set:runs")
+	if run:
+		rows.move_child(_settings, run.get_index())
+	_folded.clear()
+	if state.get("open", false):
+		_details(true, rows, mode)
+	# The native card sits above the launch bar. Preserve the original row
+	# sizing and scroll only the match list if the provider needs more space.
+	var offset := _scroll.scroll_vertical if same_room and is_instance_valid(_scroll) else 0
 	var card := rows.get_parent()
 	_scroll = ScrollContainer.new()
 	_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	_scroll.follow_focus = true
-	_scroll.custom_minimum_size.y = clampf(get_viewport().get_visible_rect().size.y * 0.36, 225.0, 388.0)
 	card.add_child(_scroll)
 	rows.reparent(_scroll, false)
 	rows.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_scroll.set_deferred("scroll_vertical", position)
+	_fit_rows()
+	_scroll.set_deferred("scroll_vertical", offset)
+
+
+func _fit_rows() -> void:
+	if is_instance_valid(_scroll):
+		var height := get_viewport().get_visible_rect().size.y
+		_scroll.custom_minimum_size.y = clampf(height * 0.41, 230.0, 396.0)
+
+
+func _use_layout(_native: Callable, layout: Vector2i) -> void:
+	if _lb.i_am_owner() and _lb.state == "open":
+		_rts.call("set_layout", _lb, layout)
+		_fill_opponent()
+
+
+func _fill_opponent() -> void:
+	# Never replace a player's seat or claim ownership of manually added bots.
+	if _rts.call("layout", _lb) != Vector2i(2, 2) or not _lb.rts_data("sbot").is_empty():
+		return
+	if _lb.seats.get("e1", 0) == 0 and _lb.seats.get("e2", 0) == 0:
+		_rts.call("step_bots", _lb, 1)
+		_bot_added = _lb.rts_data("sbot")
+		_bot_lobby = _lb.lobby
+
+
+func _details(open: bool, rows: Control, mode: Button) -> void:
+	if open and _folded.is_empty():
+		var game := _row("set:game")
+		for child: Control in rows.get_children():
+			if child != _settings and child != mode and child != game and child.visible:
+				_folded.append(child)
+				child.hide()
+	elif not open:
+		for child in _folded:
+			if is_instance_valid(child):
+				child.show()
+		_folded.clear()
 
 
 func _sync_rules() -> void:
@@ -219,11 +280,7 @@ func _next_game(original: Callable) -> void:
 	if not _selection.is_empty() and index == 0:
 		index = _modes.size()
 	if index < _modes.size():
-		# The native RTS lobby needs an occupied opposite side to permit start.
-		if _rts.call("bots_on", _lb, 1) == 0 and _lb.seats.get("e1",0) == 0 and _lb.seats.get("e2",0) == 0:
-			_rts.call("step_bots", _lb, 1)
-			_bot_added = _lb.rts_data("sbot")
-			_bot_lobby = _lb.lobby
+		_fill_opponent()
 		_select(index, 0)
 	else:
 		_lb.set_rts_data(KEY, "")
@@ -246,13 +303,23 @@ func _next_preset(_native: Callable) -> void:
 		_select(index, next)
 
 
+# Native settings are separate lobby keys. A ready vote must also cover
+# the shared faction, map and fog, even when the provider preset is unchanged.
+func _confirmation() -> String:
+	var shared := [_selection, _lb.fog_level(), _rts.call("armies", _lb),
+		_rts.call("layout", _lb), _rts.call("ground", _lb), _rts.call("size", _lb),
+		_lb.rts_data("sgen"), _lb.rts_data("skcap"), _lb.seats.get("w1", 0), _lb.seats.get("w2", 0)]
+	return str(shared).sha256_text()
+
+
 func _blocked() -> String:
 	if _rules.is_empty() or not _valid(_selected(), _selection.get_slice(":", 1).to_int()):
 		return "需相同玩法版本"
 	if _lb.members.size() != 2:
 		return "需两名玩家"
-	if _rts.call("three", _lb) or _rts.call("layout", _lb) != Vector2i(2,2):
-		return "队伍选择 2v2"
+	var layout: Vector2i = _policy.get("layout", Vector2i(2,2))
+	if _rts.call("layout", _lb) != layout:
+		return "队伍选择 %dv%d" % [layout.y, layout.y]
 	if not _lb.seats.get("w1", 0) or not _lb.seats.get("w2", 0):
 		return "两人坐左侧"
 	if _rts.call("bots_on", _lb, 1) != 1:
@@ -263,7 +330,7 @@ func _blocked() -> String:
 		return "请取消后再准备"
 	if _lb.i_am_owner():
 		for peer in _lb.members:
-			if peer != _lb.owner_id and (_lb.link.member_data(_lb.lobby,peer,CONFIRM) != _selection.sha256_text() or not _lb.is_ready(peer)):
+			if peer != _lb.owner_id and (_lb.link.member_data(_lb.lobby,peer,CONFIRM) != _confirmation() or not _lb.is_ready(peer)):
 				return "等待队友确认"
 	return ""
 
@@ -301,8 +368,9 @@ func _primary(native: Callable) -> void:
 	_provider = choice.host
 	_armed_lobby = _lb.lobby
 	_armed_key = _selection
+	_armed_rules = _confirmation()
 	if not _lb.i_am_owner():
-		_lb.link.set_member_data(_lb.lobby, CONFIRM, _selection.sha256_text())
+		_lb.link.set_member_data(_lb.lobby, CONFIRM, _confirmation())
 		native.call()
 		return
 	# This provider lives in the game process. Let NetGame choose its
@@ -332,7 +400,7 @@ func _process(_delta: float) -> void:
 		_close()
 		return
 	if _lb.state == "open":
-		if _running or _lb.i_am_owner() or not _lb.is_ready(_lb.link.my_id):
+		if _running or _lb.i_am_owner() or not _lb.is_ready(_lb.link.my_id) or _armed_rules != _confirmation():
 			_close()
 		return
 	var session: Node = _net.get("session")
@@ -366,6 +434,7 @@ func _close() -> void:
 	_launched = false
 	_armed_lobby = 0
 	_armed_key = ""
+	_armed_rules = ""
 
 
 func _exit_tree() -> void:

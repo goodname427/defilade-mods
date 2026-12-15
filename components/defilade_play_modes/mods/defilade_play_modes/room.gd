@@ -230,6 +230,10 @@ func _confirm() -> void:
 	_accept.disabled = true
 
 
+func untrack_start() -> void:
+	_start = null
+
+
 func track_start(button: Button) -> void:
 	_start = button
 	_start.disabled = true

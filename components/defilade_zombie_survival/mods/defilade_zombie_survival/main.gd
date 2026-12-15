@@ -61,14 +61,6 @@ func pack_lobby_rules(draft: Dictionary) -> Dictionary:
 	return {"preset":0, "data":",".join(fields)}
 
 
-func lobby_editor(draft: Dictionary) -> Control:
-	return setup_options(true, draft)
-
-
-func lobby_view(draft: Dictionary) -> Control:
-	return setup_options(true, draft, false)
-
-
 func launch_lobby(game: Node, session: Node, hosting: bool, rules: Dictionary) -> bool:
 	# Steam has already built and synchronised the original map and seats.
 	# Never replace that match, initiate a second connection or change its seed.

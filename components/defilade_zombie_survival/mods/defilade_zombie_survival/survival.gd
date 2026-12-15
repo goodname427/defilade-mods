@@ -164,7 +164,14 @@ func _start_match(seed_value: int, players: int, map := {}, lobby: Node = null) 
 			_building = false
 			return false
 	cfg.set("auto_battle", false)
-	cfg.set("rts_fog", true)
+	# Use the native side-page values for both solo and direct co-op.
+	# Steam already applies West's army and fog via RTSLobby.lobby_config.
+	var menu: CanvasLayer = game.get("tester_menu")
+	var faction := int(menu.get("faction_idx"))
+	var fog := int(menu.get("fog_idx"))
+	cfg.call("set_factions", faction, 0 if faction == 1 else 1)
+	cfg.set("rts_fog", fog != 0)
+	cfg.set("black_fog", fog == 2)
 	cfg.set("versus", true)
 	cfg.set("rts_tickets", Coop.MODE_TICKETS)
 	var rules := Survival.normalise_options(_match_options)
@@ -399,75 +406,51 @@ func _clear_match() -> void:
 const T := preload("strains.gd")
 
 
-func setup_options(cooperative := false, draft := {}, editable := true) -> Control:
-	# The same option rows are used by the solo page, direct host and Steam lobby.
+func match_policy(_option: int) -> Dictionary:
+	var species := {}
+	for kind in T.TYPES:
+		var key: String = kind[1]
+		if not key.is_empty():
+			species[kind[0]] = [key, key + "_first"]
+	# Undeclared native controls stay in place. Only replace rules owned by this mode.
+	return {
+		"solo_hide": ["enemy", "ai", "spectate"],
+		"lobby_hide": ["set:east", "set:tickets", "set:fill", "set:ai supply"],
+		"lobby_labels": {"set:west":"我方阵营"},
+		"layout": Vector2i(2, 2),
+		"inline": ["duration", "prep", "waves", "horde"],
+		"more": "更多规则",
+		"sections": {
+			"开局资源":["starting_supply","starting_ammo","starting_manpower","starting_transports","map_transports"],
+			"尸潮规则":["endless","zombie_cap","giant_every"],
+			"丧尸种类":species,
+			"空投与增援":["drop_interval","drop_supply","drop_ammo","drop_growth","men_rate"],
+			"首波奖励":["reward_supply","reward_ammo","reward_men"],
+			"战场环境":["daynight","weather","blood_moon","remains"],
+			"波次成长":["hp_growth","speed_growth","damage_growth"],
+			"感染与破坏":["infection","breach","vehicle_damage","building_damage"]},
+	}
+
+
+func match_rows(_option: int, cooperative: bool, draft: Dictionary, editable: bool) -> Dictionary:
 	var values: Dictionary = _match_options if draft.is_empty() else draft
-	var settings := VBoxContainer.new()
-	settings.add_theme_constant_override("separation", 2)
-	var style := load("res://scripts/ui/menu_style.gd") as Script
-	var groups := {
-		"对局预设":["endless"],
-		"坚守与准备":["duration","prep","waves"],
-		"尸潮与破坏":["horde","zombie_cap","infection","breach","vehicle_damage","building_damage"],
-		"波次成长":["hp_growth","speed_growth","damage_growth","giant_every"],
-		"战场环境":["daynight","weather","blood_moon","remains"],
-		"丧尸种类":[],
-		"开局资源":["starting_supply","starting_ammo","starting_manpower"],
-		"基地空投与增援":["drop_interval","drop_supply","drop_ammo","drop_growth","men_rate"],
-		"首波奖励":["reward_supply","reward_ammo","reward_men"],
-		"起始与地图载具":["starting_transports","map_transports"]}
 	var rows := {}
-	if not draft.is_empty():
-		# The lobby already owns the mode selector. Expose common options next
-		# to the game's team row and place the rest below its other controls.
-		groups.erase("对局预设")
-		groups.erase("坚守与准备")
-		groups["尸潮与破坏"].erase("horde")
-		groups["开局资源"].erase("starting_supply")
-		var common := VBoxContainer.new()
-		common.name = "common_rules"
-		common.add_theme_constant_override("separation", 2)
-		settings.add_child(common)
-		for key: String in ["duration", "prep", "waves", "horde", "starting_supply", "endless"]:
-			var label: String = Survival.OPTIONS[key][0]
-			_rule_row(common, rows, values, key, label + ("（每席）" if key == "starting_supply" else ""), editable)
-	for heading: String in groups:
-		if not rows.is_empty():
-			settings.add_child(style.call("rule"))
-		settings.add_child(style.call("section", heading))
-		if heading == "对局预设":
-			_rule_row(settings, rows, values, "presets", "模式", editable)
-		if heading == "丧尸种类":
-			var table := VBoxContainer.new()
-			table.name = "species"
-			table.add_theme_constant_override("separation", 2)
-			var button: Button = style.call("option_row", "权重与首次出场", "展开  ›", 360.0)
-			button.name = "species_toggle"
-			button.custom_minimum_size.x = 0
-			button.mouse_entered.connect(button.grab_focus)
-			button.pressed.connect(func():
-				table.visible = not table.visible
-				style.call("set_value", button, "收起  ‹" if table.visible else "展开  ›"))
-			settings.add_child(button)
-			settings.add_child(table)
-			table.hide()
-			table.add_child(style.call("hint", "权重为 0 时禁用。首波至少保留一种常规丧尸。"))
-			for kind in T.TYPES:
-				var key: String = kind[1]
-				if key.is_empty():
-					continue
-				_rule_row(table, rows, values, key, kind[0] + ("概率" if key in ["giant","king"] else "权重"), editable)
-				_rule_row(table, rows, values, key + "_first", kind[0] + "首次出场", editable)
-		for key: String in groups[heading]:
-			var label: String = Survival.OPTIONS[key][0]
-			if cooperative and key in ["starting_supply","starting_ammo","starting_manpower","drop_supply","drop_ammo","men_rate","reward_supply","reward_ammo","reward_men"]:
-				label += "（每席）"
-			_rule_row(settings, rows, values, key, label, editable)
+	if draft.is_empty():
+		_rule_row(rows, values, "presets", "模式", editable)
+	for key: String in Survival.OPTIONS:
+		var label: String = Survival.OPTIONS[key][0]
+		if cooperative and key in ["starting_supply","starting_ammo","starting_manpower","drop_supply","drop_ammo","men_rate","reward_supply","reward_ammo","reward_men"]:
+			label += "（每席）"
+		if key.ends_with("_first"):
+			label = "首次出场"
+		elif Survival.OPTIONS.has(key + "_first"):
+			label = "出现概率" if key in ["giant","king"] else "出现权重"
+		_rule_row(rows, values, key, label, editable)
 	_refresh_rules(rows, values)
-	return settings
+	return rows
 
 
-func _rule_row(parent: Control, rows: Dictionary, values: Dictionary, key: String, label: String, editable: bool) -> void:
+func _rule_row(rows: Dictionary, values: Dictionary, key: String, label: String, editable: bool) -> void:
 	var style := load("res://scripts/ui/menu_style.gd") as Script
 	var numeric: bool = key != "presets" and Survival.OPTIONS[key][2] != 1
 	var step := _adjust_rule.bind(key, rows, values)
@@ -496,7 +479,6 @@ func _rule_row(parent: Control, rows: Dictionary, values: Dictionary, key: Strin
 	else:
 		row.focus_mode = Control.FOCUS_NONE
 		row.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	parent.add_child(row)
 
 
 func _rule_preset(values: Dictionary) -> String:
@@ -521,6 +503,7 @@ func _adjust_rule(direction: int, key: String, rows: Dictionary, values: Diction
 			values[key] = 1 - values[key]
 		else:
 			values[key] = clampi(values[key] + direction * stride * option[3], option[1], option[2])
+	values.merge(Survival.normalise_options(values), true)
 	_refresh_rules(rows, values)
 
 
@@ -540,10 +523,6 @@ func _refresh_rules(rows: Dictionary, values: Dictionary) -> void:
 		if key == "blood_moon" and not values.daynight:
 			text = "关闭"
 		style.call("set_value", rows[key], text)
-
-
-func setup_room_options() -> Control:
-	return setup_options(true)
 
 
 func match_options() -> Dictionary:
