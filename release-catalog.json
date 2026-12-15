@@ -95,7 +95,7 @@
                  },
                  {
                      "id":  "defilade_zombie_survival",
-                     "version":  "0.17.0",
+                     "version":  "0.18.0",
                      "builds":  [
                                     "715d46b6dae6ab18f26589eedf69af5a17c68b9b952bcd7109ee54ce87bfa7a6",
                                     "e3c1729890c5a114df2a3c3455e533b1d5d481d12423d3271c1580c125f6d599"
@@ -105,14 +105,14 @@
                                           },
                      "title":  "僵尸求生",
                      "description":  "需要玩法扩展 1.5.0。单人或双人合作防守。Steam 房主在「对局 → 游戏」切到「僵尸求生」，在同一栏选择我方阵营、迷雾和尸潮设置。也支持原版直连。",
-                     "release":  "Defilade 抢先体验 0.1.238 – 0.1.239 · 阵营选择与对局设置",
-                     "tag":  "ea-0.1.239-5",
-                     "asset_id":  886724094,
-                     "size":  3397363,
-                     "digest":  "227b459e9c8cf6641e8cc6570348ecd751f8bf82dc786970b6454d9b0e73e54f",
+                     "release":  "Defilade 抢先体验 0.1.238 – 0.1.239 · 僵尸求生 0.18.0 · 模型与动作",
+                     "tag":  "ea-0.1.239-6",
+                     "asset_id":  886831342,
+                     "size":  3403954,
+                     "digest":  "a6d471bd8d717bf29ae931efe93233fe707d7b09676d9f27f8ec1ee754f68dc8",
                      "repository":  "goodname427/defilade-mods",
-                     "info_asset":  886724044,
-                     "info_digest":  "54de172119af3f9d8168824133136bc0c21aaae460a26582c7d8407ba63152f5",
+                     "info_asset":  886831291,
+                     "info_digest":  "acd01d746bb8f54210773c2bd462f6bdb3cc086f7767dd3ec57fd02488189c5a",
                      "game_app_id":  5246700,
                      "game_versions":  "\u003e=0.1.238 \u003c=0.1.239"
                  }
@@ -483,6 +483,29 @@
                         "repository":  "goodname427/defilade-mods",
                         "info_asset":  886120471,
                         "info_digest":  "9aaeee1083b4dd983653b7fc741eece0ca3e9eac641b4921877c60831a1fa09c"
+                    },
+                    {
+                        "id":  "defilade_zombie_survival",
+                        "version":  "0.18.0",
+                        "builds":  [
+                                       "715d46b6dae6ab18f26589eedf69af5a17c68b9b952bcd7109ee54ce87bfa7a6",
+                                       "e3c1729890c5a114df2a3c3455e533b1d5d481d12423d3271c1580c125f6d599"
+                                   ],
+                        "minimum_versions":  {
+                                                 "defilade_play_modes":  "1.5.0"
+                                             },
+                        "title":  "僵尸求生",
+                        "description":  "需要玩法扩展 1.5.0。单人或双人合作防守。Steam 房主在「对局 → 游戏」切到「僵尸求生」，在同一栏选择我方阵营、迷雾和尸潮设置。也支持原版直连。",
+                        "release":  "Defilade 抢先体验 0.1.238 – 0.1.239 · 僵尸求生 0.18.0 · 模型与动作",
+                        "tag":  "ea-0.1.239-6",
+                        "asset_id":  886831342,
+                        "size":  3403954,
+                        "digest":  "a6d471bd8d717bf29ae931efe93233fe707d7b09676d9f27f8ec1ee754f68dc8",
+                        "repository":  "goodname427/defilade-mods",
+                        "info_asset":  886831291,
+                        "info_digest":  "acd01d746bb8f54210773c2bd462f6bdb3cc086f7767dd3ec57fd02488189c5a",
+                        "game_app_id":  5246700,
+                        "game_versions":  "\u003e=0.1.238 \u003c=0.1.239"
                     },
                     {
                         "id":  "defilade_zombie_survival",
