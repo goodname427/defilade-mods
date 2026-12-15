@@ -4,23 +4,26 @@
     "rows":  [
                  {
                      "id":  "defilade_gameplay_assists",
-                     "version":  "1.1.1",
+                     "version":  "1.1.2",
                      "builds":  [
-                                    "715d46b6dae6ab18f26589eedf69af5a17c68b9b952bcd7109ee54ce87bfa7a6"
+                                    "715d46b6dae6ab18f26589eedf69af5a17c68b9b952bcd7109ee54ce87bfa7a6",
+                                    "e3c1729890c5a114df2a3c3455e533b1d5d481d12423d3271c1580c125f6d599"
                                 ],
                      "minimum_versions":  {
 
                                           },
                      "title":  "游戏体验优化",
                      "description":  "招募卡悬停显示当前阵营的原版用途说明。建造时显示基地与前哨预留区。可在 mod.cfg 单独关闭。",
-                     "release":  "Defilade 抢先体验 0.1.239 · 原版玩法菜单与合作求生",
-                     "tag":  "ea-0.1.239-1",
-                     "asset_id":  886410024,
-                     "size":  7955,
-                     "digest":  "c540c96b65efb1d71dd2e276c1b93d844ed14a50621602eade4da07bef4baa18",
+                     "release":  "Defilade 抢先体验 0.1.238 – 0.1.239 · Steam 房间合作求生",
+                     "tag":  "ea-0.1.239-2",
+                     "asset_id":  886527832,
+                     "size":  9044,
+                     "digest":  "f3ac979c553cfd0e7221f497d4f074f09dd52641803366d272efb2cf31ef2d87",
                      "repository":  "goodname427/defilade-mods",
-                     "info_asset":  886409981,
-                     "info_digest":  "fffdc7581d6fd3e7dd0c3db5ab64341e6e569f7070eebf3123d268d1a7e0ba2b"
+                     "info_asset":  886527784,
+                     "info_digest":  "c931f0c07e8567ffc0b8ecbefcee67339eee97f5ea38da263be01b234696041c",
+                     "game_app_id":  5246700,
+                     "game_versions":  "\u003e=0.1.238 \u003c0.2.0"
                  },
                  {
                      "id":  "defilade_manager",
@@ -46,66 +49,98 @@
                  },
                  {
                      "id":  "defilade_match_trainer",
-                     "version":  "1.2.1",
+                     "version":  "1.2.2",
                      "builds":  [
-                                    "715d46b6dae6ab18f26589eedf69af5a17c68b9b952bcd7109ee54ce87bfa7a6"
+                                    "715d46b6dae6ab18f26589eedf69af5a17c68b9b952bcd7109ee54ce87bfa7a6",
+                                    "e3c1729890c5a114df2a3c3455e533b1d5d481d12423d3271c1580c125f6d599"
                                 ],
                      "minimum_versions":  {
 
                                           },
                      "title":  "对局修改器",
                      "description":  "单人和原版双人直连 RTS 对局中，点左上角「修改器」调整补给、人力和票数。联机需双方同意，由房主为双方发放。",
-                     "release":  "Defilade 抢先体验 0.1.239 · 原版玩法菜单与合作求生",
-                     "tag":  "ea-0.1.239-1",
-                     "asset_id":  886410132,
-                     "size":  5592,
-                     "digest":  "4c6bf5e0fb2da785d19444c3197eff1790dd737f5685ed5bce9a645ca50205d5",
+                     "release":  "Defilade 抢先体验 0.1.238 – 0.1.239 · Steam 房间合作求生",
+                     "tag":  "ea-0.1.239-2",
+                     "asset_id":  886527924,
+                     "size":  6603,
+                     "digest":  "7fea49b18c6345995f47a6bbbc497205c577e8712f890fe55586b7f054b00af7",
                      "repository":  "goodname427/defilade-mods",
-                     "info_asset":  886410075,
-                     "info_digest":  "555b8e984e298fd0f0df0c448c6424e5c0484fd2d20fd6648dd5192134330a68"
+                     "info_asset":  886527869,
+                     "info_digest":  "cf376b78c0280c0b1a878f1e1b181eb5b04785cabaf53d56fc1508497e14a3aa",
+                     "game_app_id":  5246700,
+                     "game_versions":  "0.1.238 || 0.1.239"
                  },
                  {
                      "id":  "defilade_play_modes",
-                     "version":  "1.4.1",
+                     "version":  "1.4.2",
                      "builds":  [
-                                    "715d46b6dae6ab18f26589eedf69af5a17c68b9b952bcd7109ee54ce87bfa7a6"
+                                    "715d46b6dae6ab18f26589eedf69af5a17c68b9b952bcd7109ee54ce87bfa7a6",
+                                    "e3c1729890c5a114df2a3c3455e533b1d5d481d12423d3271c1580c125f6d599"
                                 ],
                      "minimum_versions":  {
 
                                           },
                      "title":  "玩法扩展",
-                     "description":  "供玩法模组将新玩法接入原版单人和多人菜单。单独安装不增加玩法。",
-                     "release":  "Defilade 抢先体验 0.1.239 · 原版玩法菜单与合作求生",
-                     "tag":  "ea-0.1.239-1",
-                     "asset_id":  886410281,
-                     "size":  6861,
-                     "digest":  "59ea04e638150567199a2643071120424043b2fcc7bb9821ddd26485bf15eb87",
+                     "description":  "供玩法模组接入原版单人菜单、Steam 房间「对局 → 游戏」和双人直连。单独安装不增加玩法。",
+                     "release":  "Defilade 抢先体验 0.1.238 – 0.1.239 · Steam 房间合作求生",
+                     "tag":  "ea-0.1.239-2",
+                     "asset_id":  886528019,
+                     "size":  13013,
+                     "digest":  "eb2f67ae34e22dfb7a77b243b8b443a9c7e45290873341b76550dc9c5a462025",
                      "repository":  "goodname427/defilade-mods",
-                     "info_asset":  886410214,
-                     "info_digest":  "ac844b033b0c359dd3f084356dbb1e6600ac79f1e95e45ff0d25905b00c62647"
+                     "info_asset":  886527965,
+                     "info_digest":  "fcfdfdfe3619c210361cd8054182aa000c1e6807a5cc9063b569a061f345c1d7",
+                     "game_app_id":  5246700,
+                     "game_versions":  "\u003e=0.1.238 \u003c=0.1.239"
                  },
                  {
                      "id":  "defilade_zombie_survival",
-                     "version":  "0.16.1",
+                     "version":  "0.16.2",
                      "builds":  [
-                                    "715d46b6dae6ab18f26589eedf69af5a17c68b9b952bcd7109ee54ce87bfa7a6"
+                                    "715d46b6dae6ab18f26589eedf69af5a17c68b9b952bcd7109ee54ce87bfa7a6",
+                                    "e3c1729890c5a114df2a3c3455e533b1d5d481d12423d3271c1580c125f6d599"
                                 ],
                      "minimum_versions":  {
-                                              "defilade_play_modes":  "1.4.1"
+                                              "defilade_play_modes":  "1.4.2"
                                           },
                      "title":  "僵尸求生",
-                     "description":  "需要玩法扩展 1.4.1。单人或原版双人直连合作防守，支持自定义地图、尸潮和开局资源。",
-                     "release":  "Defilade 抢先体验 0.1.239 · 原版玩法菜单与合作求生",
-                     "tag":  "ea-0.1.239-1",
-                     "asset_id":  886410411,
-                     "size":  3395330,
-                     "digest":  "9db5fa5e49fd5e40438907080250d36c81e0c9ea85107eba4a14cb45a473b76f",
+                     "description":  "需要玩法扩展 1.4.2。单人或双人合作防守。Steam 房主在「对局 → 游戏」切到「僵尸求生」，通过「对局设置」调整尸潮和开局资源。也支持原版直连。",
+                     "release":  "Defilade 抢先体验 0.1.238 – 0.1.239 · Steam 房间合作求生",
+                     "tag":  "ea-0.1.239-2",
+                     "asset_id":  886528121,
+                     "size":  3397560,
+                     "digest":  "938fd81aaca8132a10768d8866cf93e156f6bb8668443958ec1358260b65e2e5",
                      "repository":  "goodname427/defilade-mods",
-                     "info_asset":  886410347,
-                     "info_digest":  "2d7207689cb4dbd4d32508f1dd8438363387b5cc51aa1763a49639b2e2522263"
+                     "info_asset":  886528063,
+                     "info_digest":  "f0376a0f6458e3ed8f3442e3405557356c756b5510c3e1056195066eaf8ba2bf",
+                     "game_app_id":  5246700,
+                     "game_versions":  "\u003e=0.1.238 \u003c=0.1.239"
                  }
              ],
     "history":  [
+                    {
+                        "id":  "defilade_gameplay_assists",
+                        "version":  "1.1.2",
+                        "builds":  [
+                                       "715d46b6dae6ab18f26589eedf69af5a17c68b9b952bcd7109ee54ce87bfa7a6",
+                                       "e3c1729890c5a114df2a3c3455e533b1d5d481d12423d3271c1580c125f6d599"
+                                   ],
+                        "minimum_versions":  {
+
+                                             },
+                        "title":  "游戏体验优化",
+                        "description":  "招募卡悬停显示当前阵营的原版用途说明。建造时显示基地与前哨预留区。可在 mod.cfg 单独关闭。",
+                        "release":  "Defilade 抢先体验 0.1.238 – 0.1.239 · Steam 房间合作求生",
+                        "tag":  "ea-0.1.239-2",
+                        "asset_id":  886527832,
+                        "size":  9044,
+                        "digest":  "f3ac979c553cfd0e7221f497d4f074f09dd52641803366d272efb2cf31ef2d87",
+                        "repository":  "goodname427/defilade-mods",
+                        "info_asset":  886527784,
+                        "info_digest":  "c931f0c07e8567ffc0b8ecbefcee67339eee97f5ea38da263be01b234696041c",
+                        "game_app_id":  5246700,
+                        "game_versions":  "\u003e=0.1.238 \u003c0.2.0"
+                    },
                     {
                         "id":  "defilade_gameplay_assists",
                         "version":  "1.1.1",
@@ -170,6 +205,29 @@
                     },
                     {
                         "id":  "defilade_match_trainer",
+                        "version":  "1.2.2",
+                        "builds":  [
+                                       "715d46b6dae6ab18f26589eedf69af5a17c68b9b952bcd7109ee54ce87bfa7a6",
+                                       "e3c1729890c5a114df2a3c3455e533b1d5d481d12423d3271c1580c125f6d599"
+                                   ],
+                        "minimum_versions":  {
+
+                                             },
+                        "title":  "对局修改器",
+                        "description":  "单人和原版双人直连 RTS 对局中，点左上角「修改器」调整补给、人力和票数。联机需双方同意，由房主为双方发放。",
+                        "release":  "Defilade 抢先体验 0.1.238 – 0.1.239 · Steam 房间合作求生",
+                        "tag":  "ea-0.1.239-2",
+                        "asset_id":  886527924,
+                        "size":  6603,
+                        "digest":  "7fea49b18c6345995f47a6bbbc497205c577e8712f890fe55586b7f054b00af7",
+                        "repository":  "goodname427/defilade-mods",
+                        "info_asset":  886527869,
+                        "info_digest":  "cf376b78c0280c0b1a878f1e1b181eb5b04785cabaf53d56fc1508497e14a3aa",
+                        "game_app_id":  5246700,
+                        "game_versions":  "0.1.238 || 0.1.239"
+                    },
+                    {
+                        "id":  "defilade_match_trainer",
                         "version":  "1.2.1",
                         "builds":  [
                                        "715d46b6dae6ab18f26589eedf69af5a17c68b9b952bcd7109ee54ce87bfa7a6"
@@ -230,6 +288,29 @@
                     },
                     {
                         "id":  "defilade_play_modes",
+                        "version":  "1.4.2",
+                        "builds":  [
+                                       "715d46b6dae6ab18f26589eedf69af5a17c68b9b952bcd7109ee54ce87bfa7a6",
+                                       "e3c1729890c5a114df2a3c3455e533b1d5d481d12423d3271c1580c125f6d599"
+                                   ],
+                        "minimum_versions":  {
+
+                                             },
+                        "title":  "玩法扩展",
+                        "description":  "供玩法模组接入原版单人菜单、Steam 房间「对局 → 游戏」和双人直连。单独安装不增加玩法。",
+                        "release":  "Defilade 抢先体验 0.1.238 – 0.1.239 · Steam 房间合作求生",
+                        "tag":  "ea-0.1.239-2",
+                        "asset_id":  886528019,
+                        "size":  13013,
+                        "digest":  "eb2f67ae34e22dfb7a77b243b8b443a9c7e45290873341b76550dc9c5a462025",
+                        "repository":  "goodname427/defilade-mods",
+                        "info_asset":  886527965,
+                        "info_digest":  "fcfdfdfe3619c210361cd8054182aa000c1e6807a5cc9063b569a061f345c1d7",
+                        "game_app_id":  5246700,
+                        "game_versions":  "\u003e=0.1.238 \u003c=0.1.239"
+                    },
+                    {
+                        "id":  "defilade_play_modes",
                         "version":  "1.4.1",
                         "builds":  [
                                        "715d46b6dae6ab18f26589eedf69af5a17c68b9b952bcd7109ee54ce87bfa7a6"
@@ -287,6 +368,29 @@
                         "repository":  "goodname427/defilade-mods",
                         "info_asset":  886120471,
                         "info_digest":  "9aaeee1083b4dd983653b7fc741eece0ca3e9eac641b4921877c60831a1fa09c"
+                    },
+                    {
+                        "id":  "defilade_zombie_survival",
+                        "version":  "0.16.2",
+                        "builds":  [
+                                       "715d46b6dae6ab18f26589eedf69af5a17c68b9b952bcd7109ee54ce87bfa7a6",
+                                       "e3c1729890c5a114df2a3c3455e533b1d5d481d12423d3271c1580c125f6d599"
+                                   ],
+                        "minimum_versions":  {
+                                                 "defilade_play_modes":  "1.4.2"
+                                             },
+                        "title":  "僵尸求生",
+                        "description":  "需要玩法扩展 1.4.2。单人或双人合作防守。Steam 房主在「对局 → 游戏」切到「僵尸求生」，通过「对局设置」调整尸潮和开局资源。也支持原版直连。",
+                        "release":  "Defilade 抢先体验 0.1.238 – 0.1.239 · Steam 房间合作求生",
+                        "tag":  "ea-0.1.239-2",
+                        "asset_id":  886528121,
+                        "size":  3397560,
+                        "digest":  "938fd81aaca8132a10768d8866cf93e156f6bb8668443958ec1358260b65e2e5",
+                        "repository":  "goodname427/defilade-mods",
+                        "info_asset":  886528063,
+                        "info_digest":  "f0376a0f6458e3ed8f3442e3405557356c756b5510c3e1056195066eaf8ba2bf",
+                        "game_app_id":  5246700,
+                        "game_versions":  "\u003e=0.1.238 \u003c=0.1.239"
                     },
                     {
                         "id":  "defilade_zombie_survival",
