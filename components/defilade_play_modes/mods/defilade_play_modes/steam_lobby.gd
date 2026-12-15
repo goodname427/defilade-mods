@@ -174,9 +174,11 @@ func _open_editor() -> void:
 	_edit_lobby = _lb.lobby
 	_can_edit = _lb.i_am_owner()
 	_draft = _rules.duplicate(true)
-	var body: Control = _modes[index].host.call("lobby_editor", _draft)
-	get_parent().call("style_settings", body)
-	if not _can_edit:
+	var provider: Node = _modes[index].host
+	var read_only := not _can_edit and provider.has_method("lobby_view")
+	var body: Control = provider.call("lobby_view" if read_only else "lobby_editor", _draft)
+	if not _can_edit and not read_only:
+		# Older providers only expose an editable form.
 		for field in body.find_children("*", "Control", true, false):
 			if field is SpinBox:
 				field.editable = false
@@ -188,7 +190,7 @@ func _open_editor() -> void:
 	_dialog.layer = 220
 	add_child(_dialog)
 	var dim := ColorRect.new()
-	dim.color = Color(0.015, 0.02, 0.025, 0.80)
+	dim.color = Color(0.015, 0.02, 0.025, 0.91)
 	_dialog.add_child(dim)
 	dim.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	var panel := PanelContainer.new()
@@ -204,20 +206,19 @@ func _open_editor() -> void:
 	var stack := VBoxContainer.new()
 	stack.add_theme_constant_override("separation", 12)
 	panel.add_child(stack)
-	var ink: Color = style.get_script_constant_map().get("INK", Color.WHITE)
-	var heading: Label = style.call("heading", "%s   /   对局设置" % _modes[index].title)
-	heading.add_theme_color_override("font_color", ink)
-	heading.add_theme_font_size_override("font_size", 22)
-	stack.add_child(heading)
-	var note: Label = style.call("hint", "应用更改后，队友需要重新准备。" if _can_edit else "由房主设置，当前仅可查看。")
-	note.add_theme_color_override("font_color", Color(ink, 0.78))
-	stack.add_child(note)
+	var title: Label = style.call("heading", _modes[index].title + "   /   对局设置")
+	if style.get("INK") is Color:
+		title.add_theme_color_override("font_color", style.get("INK"))
+	stack.add_child(title)
+	stack.add_child(style.call("rule"))
 	var scroll := ScrollContainer.new()
 	scroll.follow_focus = true
 	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	stack.add_child(scroll)
 	body.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	scroll.add_child(body)
+	stack.add_child(style.call("rule"))
+	stack.add_child(style.call("hint", "应用更改后，队友需要重新准备。" if _can_edit else "由房主设置，当前仅可查看。"))
 	var actions := HBoxContainer.new()
 	stack.add_child(actions)
 	if _can_edit:

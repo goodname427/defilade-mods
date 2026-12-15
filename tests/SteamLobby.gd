@@ -70,13 +70,13 @@ func _check(menu, adapter) -> bool:
 		return false
 	adapter._row("set:mode").pressed.emit()
 	adapter._hint.pressed.emit()
-	adapter._dialog.find_child("prep", true, false).value = 15
+	adjust(adapter, "prep", "ui_left", 18)
 	adapter._dismiss_editor()
 	if adapter._rules.prep != 105:
 		return false
 	adapter._hint.pressed.emit()
-	adapter._dialog.find_child("prep", true, false).value = 15
-	adapter._dialog.find_child("starting_supply", true, false).value = 910
+	adjust(adapter, "prep", "ui_left", 18)
+	adjust(adapter, "starting_supply", "ui_right", 21)
 	adapter._dialog.find_child("ApplySettings", true, false).pressed.emit()
 	if adapter._rules.prep != 15 or adapter._rules.starting_supply != 910:
 		return false
@@ -84,7 +84,7 @@ func _check(menu, adapter) -> bool:
 	page.rebuild()
 	adapter._hint.pressed.emit()
 	var field = adapter._dialog.find_child("prep", true, false)
-	if field.value != 15 or field.editable or adapter._dialog.find_child("ApplySettings", true, false):
+	if not field.get_meta("value").text.begins_with("15 ") or field.focus_mode != Control.FOCUS_NONE or adapter._dialog.find_child("ApplySettings", true, false):
 		return false
 	adapter._dismiss_editor()
 	page.primary().pressed.emit()
@@ -105,3 +105,11 @@ func _check(menu, adapter) -> bool:
 	lb.free()
 	link.free()
 	return restored
+
+func adjust(adapter, key: String, action: String, count: int) -> void:
+	var row: Button = adapter._dialog.find_child(key, true, false)
+	var event := InputEventAction.new()
+	event.action = action
+	event.pressed = true
+	for i in count:
+		row.gui_input.emit(event)

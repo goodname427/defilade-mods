@@ -1,7 +1,7 @@
 {
   "metadata": {
     "id": "defilade_zombie_survival",
-    "version": "0.16.2",
+    "version": "0.16.3",
     "title": "僵尸求生",
     "game_edition": "抢先体验",
     "game_app_id": 5246700,
@@ -17,9 +17,9 @@
     "requires": [
       "defilade_play_modes"
     ],
-    "description": "需要玩法扩展 1.4.2。单人或双人合作防守。Steam 房主在「对局 → 游戏」切到「僵尸求生」，通过「对局设置」调整尸潮和开局资源。也支持原版直连。",
+    "description": "需要玩法扩展 1.4.3。单人或双人合作防守。Steam 房主在「对局 → 游戏」切到「僵尸求生」，通过「对局设置」调整尸潮和开局资源。也支持原版直连。",
     "minimum_versions": {
-      "defilade_play_modes": "1.4.2"
+      "defilade_play_modes": "1.4.3"
     }
   },
   "third_party_notice": "CC0 音效来源  artisticdude (CC0)、saturn91 (CC0)、Darsycho (CC0)、AntumDeluge (CC0)、StarNinjas (CC0)、Fantozzi (CC0)\n"

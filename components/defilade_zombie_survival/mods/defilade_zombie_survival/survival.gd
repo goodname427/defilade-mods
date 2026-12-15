@@ -397,22 +397,13 @@ func _clear_match() -> void:
 
 
 const T := preload("strains.gd")
-var _preset_name := "经典防守"
 
-func setup_options(cooperative := false, draft := {}) -> Control:
-	# Steam settings are a private draft until the owner applies them.
-	var editing := not draft.is_empty()
-	var values: Dictionary = draft if editing else _match_options
-	var selected := _preset_name
-	if editing:
-		selected = "自定义"
-		for title in T.PRESETS:
-			if values == Survival.normalise_options(T.preset(title)):
-				selected = title
-				break
+
+func setup_options(cooperative := false, draft := {}, editable := true) -> Control:
+	# The same option rows are used by the solo page, direct host and Steam lobby.
+	var values: Dictionary = _match_options if draft.is_empty() else draft
 	var settings := VBoxContainer.new()
-	settings.add_theme_constant_override("separation",10)
-	settings.set_meta(&"grouped_rules",true)
+	settings.add_theme_constant_override("separation", 2)
 	var style := load("res://scripts/ui/menu_style.gd") as Script
 	var groups := {
 		"对局预设":["endless"],
@@ -425,116 +416,112 @@ func setup_options(cooperative := false, draft := {}) -> Control:
 		"基地空投与增援":["drop_interval","drop_supply","drop_ammo","drop_growth","men_rate"],
 		"首波奖励":["reward_supply","reward_ammo","reward_men"],
 		"起始与地图载具":["starting_transports","map_transports"]}
-	var controls := {}
-	var preset:=OptionButton.new()
-	preset.name="presets"
-	for title in T.PRESETS:preset.add_item(title)
-	preset.add_item("自定义")
-	preset.select(T.PRESETS.keys().find(selected) if T.PRESETS.has(selected) else T.PRESETS.size())
-	var dirty:=func():
-		if not editing: _preset_name="自定义"
-		preset.select(T.PRESETS.size())
-	var labels: Dictionary={}
+	var rows := {}
 	for heading: String in groups:
-		var panel := PanelContainer.new()
-		style.call("pane_panel",panel,10.0)
-		settings.add_child(panel)
-		var stack:=VBoxContainer.new()
-		stack.add_theme_constant_override("separation",6)
-		panel.add_child(stack)
-		var section: Label = style.call("heading",heading)
-		section.add_theme_color_override("font_color", style.get_script_constant_map().get("ACCENT", Color.WHITE))
-		stack.add_child(section)
-		if heading=="对局预设": stack.add_child(preset)
-		if heading=="丧尸种类":
-			var expand:Button=style.call("item","调整权重和首次出场波次  ›",0.0,true)
-			stack.add_child(expand)
-			var table:=VBoxContainer.new()
+		if not rows.is_empty():
+			settings.add_child(style.call("rule"))
+		settings.add_child(style.call("section", heading))
+		if heading == "对局预设":
+			_rule_row(settings, rows, values, "presets", "模式", editable)
+		if heading == "丧尸种类":
+			var table := VBoxContainer.new()
+			table.add_theme_constant_override("separation", 2)
+			var button: Button = style.call("option_row", "权重与首次出场", "展开  ›", 360.0)
+			button.custom_minimum_size.x = 0
+			button.mouse_entered.connect(button.grab_focus)
+			button.pressed.connect(func():
+				table.visible = not table.visible
+				style.call("set_value", button, "收起  ‹" if table.visible else "展开  ›"))
+			settings.add_child(button)
+			settings.add_child(table)
 			table.hide()
-			stack.add_child(table)
-			expand.pressed.connect(func():
-				table.visible=not table.visible
-				expand.text="收起丧尸种类  ‹" if table.visible else "调整权重和首次出场波次  ›")
-			var note:=Label.new()
-			note.text="左列为相对权重，设为 0 禁用。右列为首次出场。请保留至少一种首波常规丧尸，否则自动补齐。巨尸和尸王按当波百分比计算。"
-			note.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART
-			table.add_child(note)
+			table.add_child(style.call("hint", "权重为 0 时禁用。首波至少保留一种常规丧尸。"))
 			for kind in T.TYPES:
-				var key:String=kind[1]
-				if key=="":continue
-				var row:=HBoxContainer.new()
-				table.add_child(row)
-				var label:=Label.new()
-				label.text=kind[0]
-				label.size_flags_horizontal=Control.SIZE_EXPAND_FILL
-				row.add_child(label)
-				for field in [key,key+"_first"]:
-					row.add_child(_spin(field,controls,dirty,values))
+				var key: String = kind[1]
+				if key.is_empty():
+					continue
+				_rule_row(table, rows, values, key, kind[0] + ("概率" if key in ["giant","king"] else "权重"), editable)
+				_rule_row(table, rows, values, key + "_first", kind[0] + "首次出场", editable)
 		for key: String in groups[heading]:
-			var option: Array = Survival.OPTIONS[key]
-			var row := HBoxContainer.new()
-			var label := Label.new()
-			labels[key]=label
-			label.text = option[0]
+			var label: String = Survival.OPTIONS[key][0]
 			if cooperative and key in ["starting_supply","starting_ammo","starting_manpower","drop_supply","drop_ammo","men_rate","reward_supply","reward_ammo","reward_men"]:
-				label.text += "（每席）"
-			label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-			label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-			row.add_child(label)
-			if option[2]==1:
-				var toggle:=CheckButton.new()
-				toggle.name=key
-				controls[key]=toggle
-				toggle.button_pressed=bool(values[key])
-				toggle.toggled.connect(func(on):
-					values[key]=int(on)
-					dirty.call())
-				row.add_child(toggle)
-			else:
-				row.add_child(_spin(key,controls,dirty,values))
-			stack.add_child(row)
-	var limit := func(_value: float = 0.0):
-		controls.waves.max_value = minf(24, floorf((controls.duration.value * 60 - controls.prep.value) / 45))
-		values.waves = int(controls.waves.value)
-		labels.duration.text="初始周期时长" if values.endless else "坚守时长"
-		labels.waves.text="初始周期波数" if values.endless else "尸潮波数"
-		controls.blood_moon.disabled=not values.daynight
-	controls.duration.value_changed.connect(limit)
-	controls.prep.value_changed.connect(limit)
-	controls.endless.toggled.connect(func(_on):limit.call())
-	controls.daynight.toggled.connect(func(_on):limit.call())
-	preset.item_selected.connect(func(i):
-		if i>=T.PRESETS.size():return
-		var title: String = T.PRESETS.keys()[i]
-		if not editing: _preset_name=title
-		values.merge(Survival.normalise_options(T.preset(title)),true)
-		controls.waves.max_value=24
-		for key in controls:
-			if controls[key] is CheckButton:
-				controls[key].set_pressed_no_signal(bool(values[key]))
-			else:
-				controls[key].set_value_no_signal(values[key])
-		limit.call())
-	limit.call()
+				label += "（每席）"
+			_rule_row(settings, rows, values, key, label, editable)
+	_refresh_rules(rows, values)
 	return settings
 
 
-func _spin(key:String,controls:Dictionary,dirty:Callable,values:Dictionary)->SpinBox:
-	var option:Array=Survival.OPTIONS[key]
-	var spin:=SpinBox.new()
-	spin.name=key
-	controls[key]=spin
-	spin.min_value=option[1]
-	spin.max_value=option[2]
-	spin.step=option[3]
-	spin.suffix=option[5]
-	spin.value=values[key]
-	spin.get_line_edit().custom_minimum_size.x=76
-	spin.value_changed.connect(func(value:float):
-		values[key]=int(value)
-		dirty.call())
-	return spin
+func _rule_row(parent: Control, rows: Dictionary, values: Dictionary, key: String, label: String, editable: bool) -> void:
+	var style := load("res://scripts/ui/menu_style.gd") as Script
+	var numeric: bool = key != "presets" and Survival.OPTIONS[key][2] != 1
+	var step := _adjust_rule.bind(key, rows, values)
+	var row: Button
+	if numeric and editable:
+		row = style.call("stepper_row", label, "", step, 360.0)
+		row.tooltip_text = "按住 Shift 加快调整"
+	else:
+		row = style.call("option_row", label, "", 360.0)
+	row.name = key
+	row.custom_minimum_size.x = 0
+	rows[key] = row
+	if editable:
+		row.mouse_entered.connect(row.grab_focus)
+		row.pressed.connect(_adjust_rule.bind(1, key, rows, values))
+		row.gui_input.connect(func(event: InputEvent):
+			if row.disabled:
+				return
+			if event.is_action_pressed("ui_left", true) or (event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_RIGHT):
+				step.call(-1)
+				row.accept_event()
+			elif event.is_action_pressed("ui_right", true):
+				step.call(1)
+				row.accept_event())
+	else:
+		row.focus_mode = Control.FOCUS_NONE
+		row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	parent.add_child(row)
 
+
+func _rule_preset(values: Dictionary) -> String:
+	for title in T.PRESETS:
+		if values == Survival.normalise_options(T.preset(title)):
+			return title
+	return "自定义"
+
+
+func _adjust_rule(direction: int, key: String, rows: Dictionary, values: Dictionary) -> void:
+	if key == "presets":
+		var names := T.PRESETS.keys()
+		var current := names.find(_rule_preset(values))
+		var next := wrapi((0 if current < 0 and direction < 0 else current) + direction, 0, names.size())
+		values.merge(Survival.normalise_options(T.preset(names[next])), true)
+	elif key == "blood_moon" and not values.daynight:
+		return
+	else:
+		var option: Array = Survival.OPTIONS[key]
+		var stride := 10 if Input.is_key_pressed(KEY_SHIFT) else 1
+		if option[2] == 1:
+			values[key] = 1 - values[key]
+		else:
+			values[key] = clampi(values[key] + direction * stride * option[3], option[1], option[2])
+	_refresh_rules(rows, values)
+
+
+func _refresh_rules(rows: Dictionary, values: Dictionary) -> void:
+	var style := load("res://scripts/ui/menu_style.gd") as Script
+	values.waves = mini(values.waves, floori((values.duration * 60.0 - values.prep) / 45))
+	rows.duration.text = "初始周期时长" if values.endless else "坚守时长"
+	rows.waves.text = "初始周期波数" if values.endless else "尸潮波数"
+	rows.blood_moon.disabled = not values.daynight
+	style.call("set_value", rows.presets, _rule_preset(values))
+	for key in Survival.OPTIONS:
+		var option: Array = Survival.OPTIONS[key]
+		var text := str(values[key]) + str(option[5])
+		if option[2] == 1:
+			text = "开启" if values[key] else "关闭"
+		if key == "blood_moon" and not values.daynight:
+			text = "关闭"
+		style.call("set_value", rows[key], text)
 
 
 func setup_room_options() -> Control:
@@ -547,7 +534,6 @@ func match_options() -> Dictionary:
 
 func set_match_options(options: Dictionary) -> void:
 	_match_options = Survival.normalise_options(options)
-	_preset_name="经典防守" if _match_options==Survival.defaults() else "自定义"
 
 
 func _hide_lorries() -> void:

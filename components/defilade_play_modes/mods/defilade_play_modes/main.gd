@@ -147,7 +147,6 @@ func _choose(host: Node, option: int, title: String, hosting := false) -> void:
 		var settings: Control = host.call("setup_room_options") if _hosting and host.has_method("setup_room_options") else host.call("setup_options")
 		settings.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		scroll.add_child(settings)
-		style_settings(settings)
 		_fit(scroll)
 		scroll.resized.connect(_fit.bind(scroll))
 	var actions := HBoxContainer.new()
@@ -160,28 +159,6 @@ func _choose(host: Node, option: int, title: String, hosting := false) -> void:
 		room.track_start(start)
 	var back: Button = parts.call("plate", "返回", false, Callable(_menu, "_close_side"), 96.0)
 	actions.add_child(back)
-
-
-func style_settings(settings: Control) -> void:
-	var style := load("res://scripts/ui/menu_style.gd") as Script
-	# Render the scenario controls in the same type and colours as game options.
-	var sample: Button = style.call("option_row", "", "", 0.0)
-	for picker in settings.find_children("*", "OptionButton", true, false):
-		for state in ["normal", "hover", "pressed", "disabled", "focus"]:
-			picker.add_theme_stylebox_override(state, sample.get_theme_stylebox(state))
-		for color in ["font_color", "font_hover_color", "font_pressed_color", "font_disabled_color"]:
-			picker.add_theme_color_override(color, sample.get_theme_color(color))
-		picker.add_theme_font_override("font", sample.get_theme_font("font"))
-	for spin in settings.find_children("*", "SpinBox", true, false):
-		var line: LineEdit = spin.get_line_edit()
-		line.custom_minimum_size.x = 118.0
-		line.add_theme_font_override("font", sample.get_theme_font("font"))
-		line.add_theme_font_size_override("font_size", 15)
-	for label in settings.find_children("*", "Label", true, false):
-		if not label.has_theme_font_override("font"):
-			label.add_theme_font_override("font", sample.get_theme_font("font"))
-			label.add_theme_font_size_override("font_size", 15)
-	sample.free()
 
 
 func _fit(scroll: ScrollContainer) -> void:
