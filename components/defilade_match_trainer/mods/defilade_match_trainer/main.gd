@@ -1,11 +1,12 @@
 extends CanvasLayer
-## Solo simulator or an explicitly selected two-player training room.
+## Solo simulation and opt-in modifiers for two players in a native private match.
 # Shared by solo and training. Leave room for the native two-player roster.
 const ENTRY_POSITION := Vector2(104, 224)
 const ACTIONS := {"small": "补给 +250", "large": "补给 +1000", "men": "人力补至上限", "tickets": "己方票数 +50"}
-const MODE := &"defilade_match_trainer"
-const TITLES: Array[String] = ["RTS 双人训练"]
-var _modes: Node
+var _consent: Button
+var _mine := false
+var _theirs := false
+var _guest := 0
 var _room_session: Node
 var _training_cfg: RefCounted
 var _title: Label
@@ -30,7 +31,7 @@ var _match_id := 0
 func _ready() -> void:
 	set_process(false)
 	var build: Dictionary = load("res://scripts/core/build_stamp.gd").get_script_constant_map()
-	if build.get("VERSION") != "0.1.238" or build.get("STAMP") != "15 Dec 13:13":
+	if build.get("VERSION") != "0.1.239" or build.get("STAMP") != "15 Dec 16:20":
 		return
 	_split = load("res://scripts/core/solo_split.gd")
 	_multi = load("res://scripts/core/mp_split.gd")
@@ -72,6 +73,10 @@ func _build_ui() -> void:
 	_panel.add_child(box)
 	_title = style.call("heading", "单人训练  /  当前席位")
 	box.add_child(_title)
+	_consent = style.call("item", "同意本局双方使用", 260.0, true)
+	_consent.pressed.connect(_toggle_consent)
+	_consent.hide()
+	box.add_child(_consent)
 	for key: String in ACTIONS:
 		var button: Button = style.call("item", ACTIONS[key], 260.0, true)
 		button.pressed.connect(_request.bind(key))
@@ -88,51 +93,78 @@ func _build_ui() -> void:
 	_entry.pressed.connect(func(): _panel.visible = not _panel.visible)
 
 
-func room_version() -> String:
-	return "1.2.0"
-
-
-func room_hint() -> String:
-	return "双人训练  /  房主使用修改器，双方获得相同加成"
-
-
-func opposed() -> bool:
-	return true
-
-
-func room_prepare(session: Node) -> bool:
-	_room_session = session
-	return true
-
-
-func room_close() -> void:
-	_training_cfg = null
-	_room_session = null
-
-
-func launch_room(room: Node, seats: Dictionary) -> bool:
-	if not _net.call("is_host") or seats.size() != 2 or room != _modes.room:
+# No separate game mode. Consent applies to the current two-person direct
+# game only. Steam matches, replays and spectators never enter this path.
+func _direct_match(g: Node) -> bool:
+	if _child or _split.call("joined") or _multi.get("child") or _replay.get("active"):
 		return false
-	var game := get_tree().current_scene
-	var config: Script = load("res://scripts/core/match_config.gd")
-	var cfg: RefCounted = config.new()
-	cfg.mode = _rts
-	cfg.versus = true
-	cfg.rts_fog = true
-	cfg.set_seats(2, 1)
-	if not room.call("configure_match_map", cfg, 2):
+	if not is_instance_valid(g) or not g.has_method("net_build_match") or g.get("_menu_backdrop") or g.get("match_over"):
 		return false
-	cfg.map_seed = randi_range(1, 999999)
-	_training_cfg = cfg
-	await game.call("net_build_match", cfg)
-	return is_instance_valid(game) and is_instance_valid(game.get("supply")) and game.get("cfg") == cfg
+	var cfg: Object = g.get("cfg")
+	if not cfg or cfg.mode != _rts or cfg.spectator or cfg.infantry or cfg.auto_battle or cfg.backdrop or cfg.has_meta(&"defilade_zombie_survival") or not is_instance_valid(g.get("supply")):
+		return false
+	var session: Node = _net.get("session")
+	if not is_instance_valid(session) or session.watching or session.transport != _net.get_script_constant_map().Transport.ENET:
+		return false
+	var live: int = _net.get_script_constant_map().Stage.LIVE
+	if _net.call("is_host"):
+		return session.clients.size() == 1 and session.clients.values()[0].stage == live
+	return _net.call("is_client") and session.stage == live
+
+
+func _listen(g: Node) -> void:
+	var next_session: Node = _net.get("session") if _direct_match(g) else null
+	var peer := 0
+	if next_session:
+		peer = int(next_session.clients.keys()[0]) if _net.call("is_host") else 1
+	if _room_session == next_session and _guest == peer and (_guest == 0 or g.get("cfg") == _training_cfg):
+		return
+	if is_instance_valid(_room_session):
+		_room_session.chat.disconnect(_consent_line)
+	_room_session = next_session
+	_training_cfg = g.get("cfg") if next_session else null
+	_guest = peer
+	_mine = false
+	_theirs = false
+	if next_session:
+		_room_session.chat.connect(_consent_line)
+	_panel.hide()
+
+
+func _word(yes: bool) -> String:
+	return ("同意" if yes else "取消") + "双人修改器 1.2.1 / " + str(_training_cfg.map_seed)
+
+
+func _toggle_consent() -> void:
+	var g := get_tree().current_scene
+	if not _direct_match(g) or g.get("cfg") != _training_cfg:
+		return
+	_mine = not _mine
+	_room_session.send_chat(_word(_mine))
+	_refresh_consent()
+
+
+func _consent_line(from: int, _who: String, _team: int, text: String) -> void:
+	if from != _guest or not _training_cfg or text not in [_word(true), _word(false)]:
+		return
+	_theirs = text == _word(true)
+	_refresh_consent()
+
+
+func _refresh_consent() -> void:
+	_consent.text = "撤回本局同意" if _mine else "同意本局双方使用"
+	_status.text = "双方同意后由房主为双方发放，随时可撤回。"
+	if _mine and _theirs:
+		_status.text = "双方已同意，由房主为双方发放。"
+	elif _mine:
+		_status.text = "等待另一位玩家同意。"
+	elif _theirs:
+		_status.text = "另一位玩家已同意，等待你确认。"
 
 
 func _training(g: Node) -> bool:
-	return not _child and is_instance_valid(_room_session) and _net.get("session") == _room_session \
-		and _net.call("is_host") and _training_cfg != null and g.get("cfg") == _training_cfg \
-		and _room_session.clients.size() == 1 and not _room_session.watching \
-		and _room_session.clients.values()[0].stage == _net.get_script_constant_map().Stage.LIVE
+	return _mine and _theirs and _net.call("is_host") and _direct_match(g) and _room_session == _net.get("session") \
+		and _training_cfg == g.get("cfg") and _room_session.clients.has(_guest)
 
 
 func _allowed(g: Node) -> bool:
@@ -141,7 +173,7 @@ func _allowed(g: Node) -> bool:
 	if _multi.get("child") or _replay.get("active") or not is_instance_valid(g.get("supply")):
 		return false
 	var cfg: Object = g.get("cfg")
-	if cfg == null or cfg.mode != _rts or cfg.spectator or (cfg.versus and not _training(g)) or cfg.infantry or cfg.auto_battle or cfg.backdrop or cfg.has_meta(&"defilade_zombie_survival"):
+	if cfg == null or cfg.mode != _rts or cfg.spectator or (cfg.versus and not _direct_match(g)) or cfg.infantry or cfg.auto_battle or cfg.backdrop or cfg.has_meta(&"defilade_zombie_survival"):
 		return false
 	var split: Node = _split.get("i")
 	if not is_instance_valid(split):
@@ -151,7 +183,7 @@ func _allowed(g: Node) -> bool:
 	var cmd: Node = g.get("command")
 	if not is_instance_valid(cmd) or cmd.get("spectating") or cmd.get("out_watching"):
 		return false
-	return (_training(g) or bool(_split.call("single_player"))) and is_instance_valid(g.get("hud")) and g.get("hud").visible
+	return (_direct_match(g) or bool(_split.call("single_player"))) and is_instance_valid(g.get("hud")) and g.get("hud").visible
 
 
 func _process(_delta: float) -> void:
@@ -159,11 +191,9 @@ func _process(_delta: float) -> void:
 	if now < _next:
 		return
 	_next = now + 150
-	if not _child and not is_instance_valid(_modes) and Engine.has_meta(&"defilade_play_modes"):
-		_modes = Engine.get_meta(&"defilade_play_modes")
-		if "room" in _modes:
-			_modes.call("register", MODE, self, TITLES)
 	var game := get_tree().current_scene
+	if not _child:
+		_listen(game)
 	if not _allowed(game):
 		if not _child:
 			if _channel != "" and (not is_instance_valid(game) or not is_instance_valid(game.get("supply")) or game.get("match_over") or game.get("_menu_backdrop")):
@@ -188,10 +218,12 @@ func _process(_delta: float) -> void:
 		_pending = 0
 		if not _child:
 			_panel.hide()
-			_title.text = "双人训练  /  同时发给双方" if _training(game) else "单人训练  /  当前席位"
+			_title.text = "修改器  /  双方同步" if _room_session else "单人训练  /  当前席位"
 			_entry.tooltip_text = _title.text
-			_buttons.tickets.text = "双方票数 +50" if _training(game) else ACTIONS.tickets
+			_buttons.tickets.text = "双方票数 +50" if _room_session else ACTIONS.tickets
 			_status.text = "更改仅在本局生效"
+			if _room_session:
+				_refresh_consent()
 	if _child:
 		if not FileAccess.file_exists(_channel + ".request"):
 			return
@@ -209,7 +241,11 @@ func _process(_delta: float) -> void:
 	_entry.visible = not game.get("_noinput") and not get_tree().paused and not help_open and not game.get("hud").get("panels_tucked")
 	if not _entry.visible:
 		_panel.hide()
-	_buttons.tickets.visible = is_instance_valid(game.get("supply").get("rts_conquest"))
+	_consent.visible = is_instance_valid(_room_session)
+	var active := not _consent.visible or _training(game)
+	for button: Button in _buttons.values():
+		button.visible = active
+	_buttons.tickets.visible = active and is_instance_valid(game.get("supply").get("rts_conquest"))
 	if _pending > 0:
 		var reply := _read(".reply")
 		if int(reply.get("seq", -1)) == _seq:
@@ -241,7 +277,18 @@ func _apply(g: Node, key: String) -> String:
 	if not _allowed(g) or (not _child and int(_net.get("role")) != 0 and not _training(g)):
 		return "当前对局不支持修改"
 	if _training(g):
-		return "我方  " + _grant(g, key, 0, 0) + "\n对方  " + _grant(g, key, 1, 0)
+		var driver := g.get_node_or_null("NetGame")
+		if not driver:
+			return "等待玩家席位"
+		var team := int(g.get("player_team"))
+		var seat := int(g.get("player_force"))
+		var theirs := int(driver.call("team_of_peer", _guest))
+		var force := int(driver.call("force_of_peer", _guest))
+		if team < 0 or theirs < 0 or team >= g.get("cfg").teams or theirs >= g.get("cfg").teams:
+			return "等待玩家席位"
+		if team == theirs and (key == "tickets" or seat == force or not g.get("supply").split(team)):
+			return "同队共享  " + _grant(g, key, team, seat)
+		return "我方  " + _grant(g, key, team, seat) + "\n对方  " + _grant(g, key, theirs, force)
 	var team := int(_split.get("seat_team") if _child else g.get("player_team"))
 	var seat := int(_split.get("seat_force") if _child else g.get("player_force"))
 	return _grant(g, key, team, seat)
@@ -302,6 +349,4 @@ func _cleanup() -> void:
 
 
 func _exit_tree() -> void:
-	if is_instance_valid(_modes) and "room" in _modes:
-		_modes.call("unregister", MODE, self)
 	_cleanup()

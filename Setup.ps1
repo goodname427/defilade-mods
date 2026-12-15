@@ -1,6 +1,13 @@
 [CmdletBinding()]
 param([ValidateSet('Install','Update','Uninstall')][string]$Action='Install',[string]$GamePath)
 $ErrorActionPreference = 'Stop'
+trap {
+    if ($_.Exception.Message -match '^(Unsupported Defilade executable|Defilade\.pck is empty|Close the other Defilade)') {
+        [Console]::Error.WriteLine($_.Exception.Message)
+        exit 1
+    }
+    break
+}
 Import-Module (Join-Path $PSScriptRoot 'payload/ModManager.psm1') -Force
 if (-not $GamePath) {
     $targets = @(Find-DefiladeGames -Details)

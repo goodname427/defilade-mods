@@ -4,7 +4,6 @@ const Survival := preload("match.gd")
 const Coop := preload("coop.gd")
 const ZombieVisual := preload("zombie_visual.gd")
 const MODE_TAG := &"defilade_zombie_survival"
-const BUILD_STAMP := "04 Dec 06:23"
 const PLAY_MODES := &"defilade_play_modes"
 const MODE_TITLES: Array[String] = ["僵尸求生"]
 
@@ -59,12 +58,8 @@ func mode_description(_option: int) -> String:
 	return "修筑工事，生产载具，守住逐波增强的尸潮。"
 
 
-func _solo_only() -> bool:
-	return false
-
-
 func _supported(build: Dictionary) -> bool:
-	return build.get("STAMP") == BUILD_STAMP
+	return build.get("VERSION") == "0.1.239" and build.get("STAMP") == "15 Dec 16:20"
 
 
 func _ready() -> void:
@@ -85,8 +80,6 @@ func _ready() -> void:
 	add_child(_night_tint)
 	_night_tint.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	_night_tint.hide()
-	if _solo_only():
-		return
 	_coop = Coop.new()
 	add_child(_coop)
 	_coop.attach(self, _net)
@@ -140,20 +133,8 @@ func launch_solo(option: int, map: int, menu: CanvasLayer) -> bool:
 	return await _start_match(-1, 1, {"id": map, "size": int(menu.get("map_size")), "code": str(menu.get("gen_code"))})
 
 
-func launch_setup(option: int, lobby: Node) -> bool:
-	if not _offline() or _building or option != 1:
-		return false
-	return await _start_match(-1, 1, {}, lobby)
-
-
-func start_match(seed_value: int = -1) -> bool:
-	if not _offline() or _building or is_instance_valid(_run):
-		return false
-	return await _start_match(seed_value, 1)
-
-
 func start_coop_match(players: int, lobby: Node = null) -> bool:
-	if _solo_only() or not _net.call("is_host") or _building or is_instance_valid(_run):
+	if not _net.call("is_host") or _building or is_instance_valid(_run):
 		return false
 	if players < 2 or players > Coop.MAX_PLAYERS:
 		return false
@@ -190,10 +171,7 @@ func _start_match(seed_value: int, players: int, map := {}, lobby: Node = null) 
 	cfg.set("auto_battle", false)
 	cfg.set("rts_fog", true)
 	cfg.set("versus", true)
-	if _solo_only():
-		cfg.set("rts_rules", constants.RtsRules.LEGACY)
-	else:
-		cfg.set("rts_tickets", Coop.MODE_TICKETS)
+	cfg.set("rts_tickets", Coop.MODE_TICKETS)
 	var rules := Survival.normalise_options(_match_options)
 	cfg.set("rts_supply", int(rules.starting_supply) * players)
 	if players > 1:
@@ -387,6 +365,7 @@ func _show_remote(game: Node, delta: float) -> void:
 	var snapshot: Dictionary = _coop.remote_view
 	if not is_instance_valid(_game):
 		_game = game
+		game.get("cfg").set_meta(MODE_TAG, true)
 		_set_survival_economy()
 		_remove_capture_rules(game)
 	if snapshot.has("capacity"):

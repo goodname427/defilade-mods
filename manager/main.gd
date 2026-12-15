@@ -647,6 +647,8 @@ func _render_catalog() -> void:
 	var installable := 0
 	_releases.clear()
 	for release: Dictionary in _catalog:
+		if _catalog_repository.to_lower() == str(_config.repository).to_lower() and release.get("builds", []) == [_config.demo_hash]:
+			continue
 		if _retired(release.id) != _archive_ids.button_pressed:
 			continue
 		if not _releases.has(release.id):
@@ -661,7 +663,7 @@ func _render_catalog() -> void:
 				break
 			if not _compatible(row) and _compatible(candidate):
 				row = candidate
-		if not _all_games.button_pressed and not _archive_ids.button_pressed and not _show_unlisted.button_pressed and _build_hash in _config.get("builds", {}) and not _compatible(row):
+		if not _all_games.button_pressed and not _archive_ids.button_pressed and not _show_unlisted.button_pressed and not _build_hash.is_empty() and not _compatible(row):
 			if not versions.any(func(v): return _compatible(v)):
 				continue
 		var unlisted := _unlisted.has(id)
@@ -758,6 +760,10 @@ func _update_catalog_details() -> void:
 			_details.text = "选择左侧模组查看简介。默认使用最新兼容版本，也可切换到历史版本。"
 		elif _show_unlisted.button_pressed:
 			_details.text = "没有符合条件的已下架模组。关闭「本机已下架」可返回目录。"
+		elif _build_hash == _config.demo_hash and _catalog_repository.to_lower() == str(_config.repository).to_lower() and not _all_games.button_pressed:
+			_details.text = "Demo 模组已下架。已安装的模组可在「本机模组」管理。"
+		elif not _catalog.is_empty() and not _all_games.button_pressed and not _archive_ids.button_pressed and _search.text.strip_edges().is_empty() and not _build_hash.is_empty():
+			_details.text = "当前游戏版本暂无可安装的模组。稍后刷新目录，或勾选「其他游戏版本」查看历史下载。"
 		elif not _catalog.is_empty():
 			_details.text = "没有符合条件的模组。"
 		elif _catalog_synced:
@@ -1104,6 +1110,11 @@ func _complete(kind: String, response: Dictionary, context := "") -> void:
 		"build":
 			_config.merge(data.get("migration", {}), true)
 			_build_hash = data.hash
+			if not _config.builds.has(_build_hash):
+				var stamp_path := "res://scripts/core/build_stamp.gd"
+				var stamp := load(stamp_path) as Script if ResourceLoader.exists(stamp_path) else null
+				var version := str(stamp.get_script_constant_map().get("VERSION", "")) if stamp else ""
+				_config.builds[_build_hash] = "当前游戏 %s · %s" % [version, _build_hash.left(8)]
 			_render_catalog()
 			_update_local_buttons()
 		"local":
@@ -1117,6 +1128,8 @@ func _complete(kind: String, response: Dictionary, context := "") -> void:
 				var migration: Dictionary = _config.get("merged", {}).get(row.id, {})
 				if _retired_here(row.id):
 					state += " · 已退役，可卸载"
+				elif row.get("managed", false) and not _build_hash.is_empty() and not _compatible(row):
+					state = "版本不符 · 请更新" if row.enabled else "版本不符 · 已停用"
 				elif not migration.is_empty():
 					state += " · 已合并至 " + str(migration.into)
 				if _restart_required.has(row.id):

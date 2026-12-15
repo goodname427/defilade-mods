@@ -190,6 +190,10 @@ $script:Migration = @'
   "e3c1729890c5a114df2a3c3455e533b1d5d481d12423d3271c1580c125f6d599": [
    "china_armor_preview",
    "russian_armor"
+  ],
+  "715d46b6dae6ab18f26589eedf69af5a17c68b9b952bcd7109ee54ce87bfa7a6": [
+   "china_armor_preview",
+   "russian_armor"
   ]
  }
 }
@@ -754,9 +758,14 @@ function Install-ManagerFolder([string]$Source, $Manifest, [string]$GamePath, [i
     if ($packageConfig.version -cne $Manifest.version) { throw 'The manager package version does not match its version file.' }
     Use-Game $GamePath {
         param($game,$mods,$state)
-        $hash = Get-GameBuild $game
-        if (-not $script:Catalog.builds.PSObject.Properties[$hash] -or -not $packageConfig.builds.PSObject.Properties[$hash]) {
-            throw "Unsupported Defilade build ($hash). Use a manager release for this build."
+        # The native loader targets the executable. Only mods depend on the exact PCK.
+        # Check the incoming package so an older updater can install new loader support.
+        $engine = Get-Hash (Join-Path $game 'Defilade.exe')
+        if ($engine -notin @($packageConfig.loader_executables)) {
+            throw "Unsupported Defilade executable for manager $($Manifest.version). Check Steam files and run Update Manager.cmd. Releases: https://github.com/$($script:Catalog.repository)/releases"
+        }
+        if ((Get-Item -LiteralPath (Join-Path $game 'Defilade.pck')).Length -eq 0) {
+            throw 'Defilade.pck is empty. Verify the game files in Steam first.'
         }
         $target = Join-Path $mods $script:ManagerId
         Assert-SafeDirectory $target
@@ -1021,6 +1030,7 @@ function Select-ReleaseRows($Repository,$Releases,$Query,[switch]$History) {
                 $pattern = '<!--\s*defilade:builds\s+' + [regex]::Escape("$id--$version") + '\s+([a-f0-9]{64}(?:,[a-f0-9]{64})*)\s*-->'
                 if ([string]$release.body -cmatch $pattern) { $hashes = @($Matches[1].Split(',')) }
                 elseif ($legacy.ContainsKey($asset.digest.Substring(7))) { $hashes = @($legacy[$asset.digest.Substring(7)]) }
+                if ($Repository -eq $script:Catalog.repository -and $hashes.Count -eq 1 -and $hashes[0] -eq $script:Catalog.demo_hash) { continue }
                 $minimum = @{}
                 $requires = '<!--\s*defilade:requires\s+' + [regex]::Escape("$id--$version") + '\s+([a-z][a-z0-9_]{1,47})--(\d+\.\d+\.\d+)\s*-->'
                 foreach ($directive in [regex]::Matches("$($release.body)",$requires)) {
@@ -1052,6 +1062,7 @@ function Get-PublicCatalog($Repository,$Query,[switch]$History) {
         Assert-ReleaseSelection $row
         if ($row.repository -ne $Repository -or $seen[$key] -or -not (Get-ReleaseLink $row 'zip')) { throw 'Invalid backup entry.' }
         $seen[$key] = $true
+        if (@($row.builds).Count -eq 1 -and $row.builds -contains $script:Catalog.demo_hash) { continue }
         if (-not $History -and $script:Migration.merged.PSObject.Properties[$row.id]) { continue }
         if ($Query -and "$($row.id) $($row.release)".IndexOf($Query,[StringComparison]::OrdinalIgnoreCase) -lt 0) { continue }
         $row | Add-Member -NotePropertyName snapshot -NotePropertyValue $true -PassThru

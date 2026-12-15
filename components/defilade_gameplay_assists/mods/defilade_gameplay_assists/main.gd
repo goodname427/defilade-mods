@@ -2,7 +2,7 @@ extends Node
 
 func _ready() -> void:
 	var build: Dictionary = load("res://scripts/core/build_stamp.gd").get_script_constant_map()
-	if build.get("VERSION") != "0.1.238" or build.get("STAMP") != "15 Dec 13:13":
+	if build.get("VERSION") != "0.1.239" or build.get("STAMP") != "15 Dec 16:20":
 		return
 	var config := ConfigFile.new()
 	config.load(get_script().resource_path.get_base_dir().path_join("mod.cfg"))

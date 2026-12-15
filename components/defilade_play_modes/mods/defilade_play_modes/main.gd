@@ -10,12 +10,12 @@ var _selected: Node
 var _option := 0
 var _dirty := true
 var _starting := false
-var room: CanvasLayer
+var room: Node
 var _hosting := false
 
 func _ready() -> void:
 	var build: Dictionary = load("res://scripts/core/build_stamp.gd").get_script_constant_map()
-	if build.get("VERSION") != "0.1.238" or build.get("STAMP") != "15 Dec 13:13":
+	if build.get("VERSION") != "0.1.239" or build.get("STAMP") != "15 Dec 16:20":
 		return
 	process_mode = Node.PROCESS_MODE_ALWAYS
 	room = preload("room.gd").new()
@@ -60,6 +60,8 @@ func _process(_delta: float) -> void:
 		single.visibility_changed.connect(_restore.bind(single))
 		var main: Control = menu.get("_main_page")
 		main.visibility_changed.connect(_restore.bind(main))
+		var host_page: Control = menu.get("_host_page")
+		host_page.visibility_changed.connect(_restore.bind(host_page))
 		room.attach(menu, _choose)
 	if _dirty:
 		_rebuild()
@@ -107,7 +109,9 @@ func _rebuild() -> void:
 # Only the custom flow replaces controls. Keep the native play signal, seat
 # configuration, skirmish rules and every original mode button intact.
 func _choose(host: Node, option: int, title: String, hosting := false) -> void:
-	if not is_instance_valid(host) or int(load("res://scripts/core/net.gd").get("role")) != 0:
+	if not is_instance_valid(host) or not _saved.is_empty():
+		return
+	if not hosting and int(load("res://scripts/core/net.gd").get("role")) != 0:
 		return
 	_selected = host
 	_hosting = hosting
@@ -127,7 +131,7 @@ func _choose(host: Node, option: int, title: String, hosting := false) -> void:
 	page.add_child(_custom)
 	var style := load("res://scripts/ui/menu_style.gd") as Script
 	if _hosting:
-		_custom.add_child(style.call("heading", "扩展联机  /  " + title))
+		_custom.add_child(style.call("heading", title))
 		_custom.add_child(style.call("hint", host.call("room_hint")))
 	if host.has_method("setup_options"):
 		if not _hosting:
@@ -162,9 +166,11 @@ func _choose(host: Node, option: int, title: String, hosting := false) -> void:
 	var actions := HBoxContainer.new()
 	_custom.add_child(actions)
 	var parts := load("res://scripts/ui/lobby_parts.gd") as Script
-	var start: Button = parts.call("plate", "创建房间" if _hosting else "开始对局", true, _start, 252.0)
+	var start: Button = parts.call("plate", "开始对局", true, _start, 252.0)
 	start.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	actions.add_child(start)
+	if _hosting:
+		room.track_start(start)
 	var back: Button = parts.call("plate", "返回", false, Callable(_menu, "_close_side"), 96.0)
 	actions.add_child(back)
 
@@ -194,7 +200,7 @@ func _start() -> void:
 	if _menu.call("size_locked", map, int(_menu.get("map_size"))):
 		return
 	if _hosting:
-		room.create(_selected, _option, map, _menu)
+		await room.launch(_selected, _option, map)
 		return
 	_starting = true
 	await _selected.call("launch_solo", _option, map, _menu)

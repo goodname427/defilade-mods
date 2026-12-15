@@ -1,0 +1,17 @@
+{
+  "metadata": {
+    "id": "defilade_play_modes",
+    "version": "1.4.1",
+    "game_edition": "抢先体验",
+    "game_version": "0.1.239",
+    "steam_build_id": 27417096,
+    "game_sha256": "715d46b6dae6ab18f26589eedf69af5a17c68b9b952bcd7109ee54ce87bfa7a6",
+    "title": "玩法扩展",
+    "maintainer": "goodname427",
+    "description": "供玩法模组将新玩法接入原版单人和多人菜单。单独安装不增加玩法。",
+    "credits": [
+      "goodname427"
+    ],
+    "distribution": "github"
+  }
+}
