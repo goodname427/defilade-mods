@@ -1,0 +1,23 @@
+{
+  "metadata": {
+    "id": "defilade_zombie_survival",
+    "version": "0.15.0",
+    "title": "僵尸求生",
+    "maintainer": "goodname427",
+    "credits": [
+      "goodname427",
+      "artisticdude (CC0)",
+      "saturn91 (CC0)",
+      "Darsycho (CC0)",
+      "AntumDeluge (CC0)",
+      "StarNinjas (CC0)",
+      "Fantozzi (CC0)"
+    ],
+    "distribution": "github",
+    "game_sha256": "e3c1729890c5a114df2a3c3455e533b1d5d481d12423d3271c1580c125f6d599",
+    "requires": [
+      "defilade_play_modes"
+    ],
+    "description": "单人独立玩法，支持自定义尸潮、环境与开局资源。需先安装单人玩法扩展。"
+  }
+}

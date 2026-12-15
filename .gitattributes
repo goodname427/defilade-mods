@@ -1,3 +1,4 @@
 components/*/mods/** -text
 components/*/overlay/** -text
 components/LICENSE-v2.80.txt -text
+components/ea/*/mods/** -text

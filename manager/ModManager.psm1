@@ -32,7 +32,7 @@ function Get-ManagerHome {
     Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'DefiladeModManager'
 }
 
-function Find-DefiladeGames([string]$Steam) {
+function Find-DefiladeGames([string]$Steam, [switch]$Details) {
     if (-not $Steam) { $Steam = (Get-ItemProperty -LiteralPath 'HKCU:\Software\Valve\Steam' -ErrorAction SilentlyContinue).SteamPath }
     if (-not $Steam) { return }
     $roots = @($Steam)
@@ -53,7 +53,10 @@ function Find-DefiladeGames([string]$Steam) {
             $dir = [IO.Path]::GetFullPath((Join-Path $root "steamapps/common/$folder"))
             if ($seen[$dir] -or -not [IO.File]::Exists((Join-Path $dir 'Defilade.exe')) -or -not [IO.File]::Exists((Join-Path $dir 'Defilade.pck'))) { continue }
             $seen[$dir] = $true
-            $dir
+            if ($Details) {
+                $edition = if ($app -eq '5592220') { 'Defilade Demo' } else { 'Defilade (Early Access)' }
+                [pscustomobject]@{ Edition=$edition; Path=$dir; AppId=$app }
+            } else { $dir }
         }
     }
 }
