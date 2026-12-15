@@ -8,6 +8,9 @@
       "VannilaCat（香草的萌物主）"
     ],
     "distribution": "github",
+    "game_edition": "抢先体验",
+    "game_version": "0.1.238",
+    "steam_build_id": 27412137,
     "game_sha256": "e3c1729890c5a114df2a3c3455e533b1d5d481d12423d3271c1580c125f6d599",
     "requires": [],
     "description": "单人 RTS 和双人训练房。点左上角「修改器」补给、补人力或加票。联机需双方安装玩法扩展与修改器，房主可为双方发放资源。"

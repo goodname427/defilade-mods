@@ -3,6 +3,198 @@ Add-Type -AssemblyName System.IO.Compression.FileSystem
 $script:Utf8 = [Text.UTF8Encoding]::new($false)
 $script:ManagerId = 'defilade_manager'
 $script:Catalog = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'version.json') -Raw -Encoding UTF8 | ConvertFrom-Json
+# Local filesystem migration and obsolete-package safety rules. Never delegate
+# replacement of installed folders to a remote catalog or release body.
+$script:Migration = @'
+{
+ "merged": {
+  "defilade_ai_parity": {
+   "into": "defilade_lan",
+   "since": "2.83.0"
+  },
+  "reliable_attack": {
+   "into": "defilade_unit_ai_control",
+   "since": "1.0.0",
+   "flag": "attack",
+   "previous": {
+    "defilade_tank_control": "2.0.0"
+   }
+  },
+  "vehicle_reverse": {
+   "into": "defilade_unit_ai_control",
+   "since": "1.0.0",
+   "flag": "reverse",
+   "previous": {
+    "defilade_tank_control": "2.0.0"
+   }
+  },
+  "reliable_boarding": {
+   "into": "defilade_unit_ai_control",
+   "since": "1.0.0",
+   "flag": "boarding",
+   "previous": {
+    "defilade_unit_ai": "1.0.0",
+    "defilade_tank_control": "3.0.0"
+   }
+  },
+  "vehicle_service": {
+   "into": "defilade_unit_ai_control",
+   "since": "1.0.0",
+   "flag": "maintenance",
+   "previous": {
+    "defilade_unit_ai": "1.0.0",
+    "defilade_tank_control": "3.0.0"
+   }
+  },
+  "ready_strength": {
+   "into": "defilade_unit_ai_control",
+   "since": "1.0.0",
+   "flag": "readiness",
+   "previous": {
+    "defilade_unit_ai": "1.0.0",
+    "defilade_tank_control": "3.0.0"
+   }
+  },
+  "defilade_unit_ai": {
+   "into": "defilade_unit_ai_control",
+   "since": "1.0.0",
+   "flag": "unit_ai",
+   "features": [
+    "boarding.gd",
+    "maintenance.gd",
+    "readiness.gd"
+   ],
+   "previous": {
+    "defilade_tank_control": "3.0.0"
+   }
+  },
+  "aa_scud_intercept": {
+   "into": "defilade_unit_ai_control",
+   "since": "1.0.0",
+   "flag": "intercept",
+   "previous": {
+    "defilade_tank_control": "3.0.0"
+   }
+  },
+  "direct_range": {
+   "into": "defilade_unit_ai_control",
+   "since": "1.0.0",
+   "flag": "ranges",
+   "features": [
+    "ranges.gd",
+    "balance.cfg",
+    "ranges.csv",
+    "weapon_balance.gd",
+    "weapon_balance.json",
+    "fire_priority.gd"
+   ],
+   "previous": {
+    "defilade_tank_control": "3.0.0"
+   }
+  },
+  "base_buffer": {
+   "into": "defilade_gameplay_assists",
+   "since": "1.0.0",
+   "flag": "placement",
+   "previous": {
+    "defilade_unit_tooltips": "2.0.0"
+   }
+  },
+  "defilade_perf_host": {
+   "into": "defilade_performance_hosting",
+   "since": "1.0.0",
+   "flag": "dedicated_host",
+   "features": [
+    "dedicated_host.gd",
+    "host.cfg",
+    "Start Host.cmd",
+    "Stop Host.cmd",
+    "Start-DefiladePerformanceHost.ps1"
+   ],
+   "previous": {
+    "defilade_perf_auto": "7.0.0"
+   }
+  },
+  "defilade_tank_control": {
+   "into": "defilade_unit_ai_control",
+   "since": "1.0.0",
+   "primary": true,
+   "features": [
+    "main.gd",
+    "attack.gd",
+    "balance.cfg",
+    "boarding.gd",
+    "fire_priority.gd",
+    "intercept.gd",
+    "maintenance.gd",
+    "manual_drive.gd",
+    "native_patch.gd",
+    "native_patch.json",
+    "ranges.csv",
+    "ranges.gd",
+    "readiness.gd",
+    "reverse.gd",
+    "weapon_balance.gd",
+    "weapon_balance.json"
+   ],
+   "companion": "direct_range_00_tank_control_bridge"
+  },
+  "defilade_unit_tooltips": {
+   "into": "defilade_gameplay_assists",
+   "since": "1.0.0",
+   "primary": true,
+   "features": [
+    "main.gd",
+    "placement.gd",
+    "tooltips.gd"
+   ]
+  },
+  "defilade_perf_auto": {
+   "into": "defilade_performance_hosting",
+   "since": "1.0.0",
+   "primary": true,
+   "features": [
+    "main.gd",
+    "LocalPair.ps1",
+    "Start Host.cmd",
+    "Start-DefiladePerformanceHost.ps1",
+    "Stop Host.cmd",
+    "battle_budget.gd",
+    "dedicated_host.gd",
+    "host.cfg",
+    "lan_host.gd",
+    "match_hook.gd",
+    "match_hook.json",
+    "parallel.gd",
+    "pose_map.json",
+    "preferences.gd",
+    "sandbox_hook.json",
+    "sandbox_tools.gd",
+    "update_map.json"
+   ],
+   "companion": "defilade_00_perf_bridge"
+  },
+  "ai_grace": {
+   "into": "defilade_match_trainer",
+   "since": "1.0.0",
+   "primary": true,
+   "features": [
+    "main.gd",
+    "reinforcements.gd",
+    "skirmish_tools.gd",
+    "unit_protection.gd"
+   ]
+  }
+ },
+ "retired_builds": {
+  "e3c1729890c5a114df2a3c3455e533b1d5d481d12423d3271c1580c125f6d599": [
+   "china_armor_preview",
+   "russian_armor"
+  ]
+ }
+}
+'@ | ConvertFrom-Json
+function Get-LocalMigrationRules { $script:Migration }
 $script:ManagerFiles = @('ModManager.psm1','GameBridge.ps1','main.gd','mod.cfg','version.json')
 $script:LocalizationId = 'defilade_zh_cn'
 $script:LocalizationFolder = 'Defilade-zh-CN'
@@ -24,7 +216,15 @@ function Get-ModBuilds($Manifest) {
 }
 
 function Assert-ModBuild($Manifest,[string]$Hash) {
+    if ($Manifest.id -and $Manifest.id -in @($script:Migration.retired_builds.$Hash)) { throw "Retired for this game build: $($Manifest.id)" }
     if ($Hash -notin @(Get-ModBuilds $Manifest)) { throw "Incompatible or unspecified game build: $($Manifest.id). Check the mod version." }
+}
+
+function Assert-DependencyVersion($Manifest,$Dependency) {
+    $minimum = $Manifest.minimum_versions.($Dependency.id)
+    if ($minimum -and [version]$Dependency.version -lt [version]$minimum) {
+        throw "Dependency update required: $($Dependency.id) >= $minimum"
+    }
 }
 
 function Get-ManagerHome {
@@ -281,7 +481,7 @@ function Get-ReleaseSkipReason([string]$Game, $Receipt, [version]$ReleaseVersion
 
 # Migration is defined by the installed manager, never by a downloaded mod or catalog.
 function Get-MergedPackages($Game,$Manifest,$Receipts) {
-    foreach ($item in $script:Catalog.merged.PSObject.Properties) {
+    foreach ($item in $script:Migration.merged.PSObject.Properties) {
         $id = $item.Name
         $rule = $item.Value
         # An old offline collection can contain an intermediate generation of the merged package.
@@ -313,7 +513,7 @@ function Get-MergedPackages($Game,$Manifest,$Receipts) {
                 if ($other.id -eq $id) { continue }
                 if ($folder -in $other.folders) { throw "$($other.id) also owns $folder" }
                 # Old performance host and its dependency are replaced in one transaction.
-                if ($folder -in $other.requires -and $script:Catalog.merged.($other.id).into -ne $Manifest.id) {
+                if ($folder -in $other.requires -and $script:Migration.merged.($other.id).into -ne $Manifest.id) {
                     throw "$($other.id) still needs $folder"
                 }
             }
@@ -407,7 +607,11 @@ function Install-ModFolder([string]$GamePath, [string]$Source, $Manifest, [int]$
             $dependency = $receipts | Where-Object id -eq $id | Select-Object -First 1
             if (-not $dependency) { throw "Install dependency first: $id" }
             Assert-ModBuild $dependency $gameHash
+            Assert-DependencyVersion $Manifest $dependency
             if (-not [IO.Directory]::Exists((Get-ModDirectory $game $id))) { throw "Install dependency first: $id" }
+        }
+        foreach ($receipt in $receipts) {
+            if ($Manifest.id -in $receipt.requires) { Assert-DependencyVersion $receipt $Manifest }
         }
         $owners = @{}
         foreach ($receipt in $receipts) { foreach ($folder in $receipt.folders) { $owners[$folder] = $receipt.id } }
@@ -480,6 +684,7 @@ function Set-DefiladeModEnabled([string]$GamePath,[string]$Id,[bool]$Enabled,[in
             foreach ($requirement in $receipt.requires) {
                 $dep = Read-Receipts $game | Where-Object id -eq $requirement | Select-Object -First 1
                 Assert-ModBuild $dep $gameHash
+                Assert-DependencyVersion $receipt $dep
                 $dependency = Get-ModDirectory $game $requirement
                 if (-not [IO.Directory]::Exists($dependency) -or -not (Get-Enabled (Get-ModConfig $dependency $requirement))) { throw "Enable dependency first: $requirement" }
             }
@@ -753,6 +958,7 @@ function Set-ApiPause($Response) {
 
 function Get-ReleasePages([string]$Repository) {
     $headers = Get-GitHubHeaders $Repository
+    $headers['Cache-Control'] = 'no-cache'
     $page = 1
     do {
         try {
@@ -771,6 +977,14 @@ function Get-ReleasePages([string]$Repository) {
 function Select-ReleaseRows($Repository,$Releases,$Query,[switch]$History) {
     $items = @{}
     $visibility = @{}
+    $legacy = @{}
+    # Match older immutable releases by their exact archive digests.
+    foreach ($source in $Releases) {
+        if ($source.draft -or $source.prerelease) { continue }
+        foreach ($line in [regex]::Matches("$($source.body)",'<!--\s*defilade:legacy\s+([a-f0-9]{64})\s+([a-f0-9]{64}(?:,[a-f0-9]{64})*)\s*-->')) {
+            foreach ($digest in $line.Groups[2].Value.Split(',')) { $legacy[$digest] = $line.Groups[1].Value }
+        }
+    }
     foreach ($release in $releases) {
         if ($release.draft -or $release.prerelease) { continue }
         # Stable release notes can retire an ID across every page, without deleting assets.
@@ -806,16 +1020,21 @@ function Select-ReleaseRows($Repository,$Releases,$Query,[switch]$History) {
                 $hashes = @()
                 $pattern = '<!--\s*defilade:builds\s+' + [regex]::Escape("$id--$version") + '\s+([a-f0-9]{64}(?:,[a-f0-9]{64})*)\s*-->'
                 if ([string]$release.body -cmatch $pattern) { $hashes = @($Matches[1].Split(',')) }
-                elseif ($asset.digest.Substring(7) -in $script:Catalog.legacy_demo_archives) { $hashes = @($script:Catalog.demo_hash) }
-                $items[$key] = [pscustomobject]@{ id=$id; version=$version; builds=$hashes; title=$title; description=$description; release=$release.name; tag=[string]$release.tag_name; asset_id=[long]$asset.id; size=[long]$asset.size; digest=$asset.digest.Substring(7); repository=$Repository; info_asset=$info.id; info_digest=$(if ($info) { $info.digest.Substring(7) }) }
+                elseif ($legacy.ContainsKey($asset.digest.Substring(7))) { $hashes = @($legacy[$asset.digest.Substring(7)]) }
+                $minimum = @{}
+                $requires = '<!--\s*defilade:requires\s+' + [regex]::Escape("$id--$version") + '\s+([a-z][a-z0-9_]{1,47})--(\d+\.\d+\.\d+)\s*-->'
+                foreach ($directive in [regex]::Matches("$($release.body)",$requires)) {
+                    $minimum[$directive.Groups[1].Value] = $directive.Groups[2].Value
+                }
+                $items[$key] = [pscustomobject]@{ id=$id; version=$version; builds=$hashes; minimum_versions=$minimum; title=$title; description=$description; release=$release.name; tag=[string]$release.tag_name; asset_id=[long]$asset.id; size=[long]$asset.size; digest=$asset.digest.Substring(7); repository=$Repository; info_asset=$info.id; info_digest=$(if ($info) { $info.digest.Substring(7) }) }
             }
         }
     }
     if (-not $History -and $Repository -eq $script:Catalog.repository) {
-        foreach ($id in $script:Catalog.merged.PSObject.Properties.Name) { $items.Remove($id) }
+        foreach ($id in $script:Migration.merged.PSObject.Properties.Name) { $items.Remove($id) }
     }
     $items.Values | Where-Object {
-        -not $visibility[$_.id].hidden -or ($History -and $Repository -eq $script:Catalog.repository -and $script:Catalog.merged.PSObject.Properties[$_.id])
+        -not $visibility[$_.id].hidden -or ($History -and $Repository -eq $script:Catalog.repository -and $script:Migration.merged.PSObject.Properties[$_.id])
     } | Sort-Object id,@{Expression={[version]$_.version};Descending=$true},@{Expression={$_.asset_id};Descending=$true}
 }
 
@@ -833,7 +1052,7 @@ function Get-PublicCatalog($Repository,$Query,[switch]$History) {
         Assert-ReleaseSelection $row
         if ($row.repository -ne $Repository -or $seen[$key] -or -not (Get-ReleaseLink $row 'zip')) { throw 'Invalid backup entry.' }
         $seen[$key] = $true
-        if (-not $History -and $script:Catalog.merged.PSObject.Properties[$row.id]) { continue }
+        if (-not $History -and $script:Migration.merged.PSObject.Properties[$row.id]) { continue }
         if ($Query -and "$($row.id) $($row.release)".IndexOf($Query,[StringComparison]::OrdinalIgnoreCase) -lt 0) { continue }
         $row | Add-Member -NotePropertyName snapshot -NotePropertyValue $true -PassThru
     }
@@ -1048,7 +1267,7 @@ function Install-DefiladeBatch([string]$GamePath, $Assets, $Archives, [int]$Menu
                 $folders.Remove($folder)
             }
         }
-        foreach ($item in $script:Catalog.merged.PSObject.Properties) {
+        foreach ($item in $script:Migration.merged.PSObject.Properties) {
             if (-not $ids[$item.Name]) { continue }
             foreach ($target in @($item.Value.into) + @($item.Value.previous.PSObject.Properties.Name)) {
                 if ($target -and $ids[$target]) { throw "Select $target without obsolete $($item.Name)." }
@@ -1119,4 +1338,4 @@ function Install-DefiladeRelease($Asset,[string]$GamePath,[switch]$DownloadOnly,
     } finally { Remove-WorkFolder $root $stage }
 }
 
-Export-ModuleMember -Function Find-DefiladeGames, Get-GameBuild, Get-ManagerHome, Get-DefiladePath, Get-DefiladeMods, Read-Manifest, Install-ManagerFolder, Remove-DefiladeManager, Install-DefiladePackage, Remove-DefiladeMod, Set-DefiladeModEnabled, Search-DefiladeReleases, Install-DefiladeRelease, Get-DefiladeReleaseInfo, Install-DefiladeBatch
+Export-ModuleMember -Function Get-LocalMigrationRules, Find-DefiladeGames, Get-GameBuild, Get-ManagerHome, Get-DefiladePath, Get-DefiladeMods, Read-Manifest, Install-ManagerFolder, Remove-DefiladeManager, Install-DefiladePackage, Remove-DefiladeMod, Set-DefiladeModEnabled, Search-DefiladeReleases, Install-DefiladeRelease, Get-DefiladeReleaseInfo, Install-DefiladeBatch

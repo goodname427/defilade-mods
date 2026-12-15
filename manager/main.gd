@@ -1,12 +1,102 @@
 extends Node
 
+# Both pages use the same native option rows as the game settings.
+class ModRows extends ScrollContainer:
+	signal changed
+	var stack := VBoxContainer.new()
+	var style: Script
+	var rows: Array[Dictionary] = []
+	var selected := {}
+	var anchor := -1
+	var item_count: int:
+		get: return rows.size()
+
+	func _init(theme_script: Script) -> void:
+		style = theme_script
+		follow_focus = true
+		horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+		size_flags_vertical = Control.SIZE_EXPAND_FILL
+		custom_minimum_size = Vector2(434, 196)
+		stack.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		stack.add_theme_constant_override("separation", 4)
+		add_child(stack)
+
+	func clear() -> void:
+		rows.clear()
+		selected.clear()
+		anchor = -1
+		for button in stack.get_children():
+			stack.remove_child(button)
+			button.queue_free()
+
+	func append(row: Dictionary, title: String, state: String, support: String) -> int:
+		var index := rows.size()
+		rows.append(row)
+		var text := title.left(17) + ("…" if title.length() > 17 else "") + "   " + str(row.version)
+		var btn: Button = style.call("option_row", text, state, 398.0)
+		btn.tooltip_text = text + "\n" + support + "\n" + state
+		btn.set_meta("title", text)
+		btn.custom_minimum_size.y = 44
+		btn.add_theme_font_size_override("font_size", 17)
+		btn.toggle_mode = true
+		btn.add_theme_color_override("font_pressed_color", style.get_script_constant_map().get("ACCENT", Color.WHITE))
+		btn.pressed.connect(_click.bind(index))
+		stack.add_child(btn)
+		return index
+
+	func get_item_metadata(index: int) -> Dictionary:
+		return rows[index]
+
+	func get_selected_items() -> Array:
+		var ids := selected.keys()
+		ids.sort()
+		return ids
+
+	func _paint(index: int) -> void:
+		var button: Button = stack.get_child(index)
+		button.set_pressed_no_signal(selected.has(index))
+		button.text = ("›  " if selected.has(index) else "") + str(button.get_meta("title"))
+
+	func deselect(index: int) -> void:
+		selected.erase(index)
+		_paint(index)
+
+	func deselect_all() -> void:
+		for index in selected.keys():
+			deselect(index)
+
+	func select(index: int, single := true) -> void:
+		if single:
+			deselect_all()
+		selected[index] = true
+		_paint(index)
+
+	func _click(index: int) -> void:
+		if Input.is_key_pressed(KEY_SHIFT) and anchor >= 0:
+			for i in range(mini(anchor, index), maxi(anchor, index)+1):
+				select(i, false)
+		elif Input.is_key_pressed(KEY_CTRL) and selected.has(index):
+			deselect(index)
+		else:
+			select(index, not Input.is_key_pressed(KEY_CTRL))
+		anchor = index
+		changed.emit()
+
+
+var _online_page: Control
+var _local_page: Control
+var _online_tab: Button
+var _local_tab: Button
+var _local_note: Label
+var _filters: Control
+var _primary: Button
 var _root: Control
 var _entry: Button
 var _panel: PanelContainer
 var _menu: CanvasLayer
 var _menu_style: Script
-var _local: ItemList
-var _remote: ItemList
+var _local: ModRows
+var _remote: ModRows
 var _status: Label
 var _update: Label
 var _manager_update_button: Button
@@ -18,11 +108,12 @@ var _repo: LineEdit
 var _catalog_count: Label
 var _build_hash := ""
 var _versions: OptionButton
-var _archive_ids: CheckButton
+var _archive_ids: Button
+var _all_games: Button
 var _releases := {}
 var _picks := {}
 var _unlisted := {}
-var _show_unlisted: CheckButton
+var _show_unlisted: Button
 var _toggle_listing: Button
 var _details: RichTextLabel
 var _remote_buttons: Array[Button] = []
@@ -40,7 +131,8 @@ var _local_loaded := false
 var _picker: FileDialog
 var _config: Dictionary
 var _work := ""
-var _operation: AcceptDialog
+var _operation: VBoxContainer
+var _back: Button
 var _operation_title: Label
 var _operation_bar: ProgressBar
 var _operation_status: Label
@@ -89,6 +181,7 @@ func _build_ui() -> void:
 	_panel.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	_root.resized.connect(_layout_page)
 	var scroll := ScrollContainer.new()
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	scroll.follow_focus = true
 	_panel.add_child(scroll)
 	var body := VBoxContainer.new()
@@ -96,134 +189,204 @@ func _build_ui() -> void:
 	body.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	body.add_theme_constant_override("separation", 9)
 	scroll.add_child(body)
-	var heading := HBoxContainer.new()
+	var heading := HFlowContainer.new()
+	heading.add_theme_constant_override("separation", 12)
 	body.add_child(heading)
-	var title: Label = _menu_style.call("heading", "模组管理") if _menu_style != null else Label.new()
-	title.text = "模组管理"
-	title.add_theme_font_size_override("font_size", 25)
-	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var title: Label = _menu_style.call("heading", "模组管理")
+	title.add_theme_font_size_override("font_size", 23)
 	heading.add_child(title)
-	_button(heading, "返回", _close)
-	var updates := HBoxContainer.new()
-	body.add_child(updates)
-	_update = Label.new()
-	if _menu_style != null:
-		_update.add_theme_color_override("font_color", _menu_style.get_script_constant_map().get("ACCENT", Color.WHITE))
-	_update.text = "管理器 %s" % _config.version
+	_online_tab = _chip(heading, "在线模组", _switch_page.bind(true))
+	_local_tab = _chip(heading, "本机模组", _switch_page.bind(false))
+	_update = _menu_style.call("hint", "管理器 " + str(_config.version))
+	_update.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	_update.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	updates.add_child(_update)
-	_manager_update_button = _button(updates, "检查管理器更新", _manager_update_pressed)
-	var tabs := TabContainer.new()
-	tabs.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	body.add_child(tabs)
-	var remote := VBoxContainer.new()
-	remote.name = "全部模组"
-	tabs.add_child(remote)
-	var criteria := HFlowContainer.new()
-	remote.add_child(criteria)
-	_repo = _menu_style.call("field", "发布仓库", 245.0) as LineEdit if _menu_style != null else LineEdit.new()
-	_repo.text = _config.repository
-	_repo.custom_minimum_size.x = 245
-	_repo.text_submitted.connect(func(_value: String): _refresh_catalog())
-	criteria.add_child(_repo)
-	_search = _menu_style.call("field", "筛选模组名称或说明", 0.0) as LineEdit if _menu_style != null else LineEdit.new()
-	_search.placeholder_text = "筛选模组名称或说明"
+	heading.add_child(_update)
+	_manager_update_button = _chip(heading, "检查管理器更新", _manager_update_pressed)
+	_back = _chip(heading, "返回", _close)
+	body.add_child(_menu_style.call("rule", 0.0))
+	_online_page = _columns(body)
+	var left := _column(_online_page)
+	var right := _column(_online_page)
+	var tools := HBoxContainer.new()
+	left.add_child(tools)
+	_search = _menu_style.call("field", "搜索在线模组", 160.0)
 	_search.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_search.text_changed.connect(func(_value: String): _render_catalog())
-	criteria.add_child(_search)
-	_button(criteria, "刷新目录", _refresh_catalog)
-	_show_unlisted = CheckButton.new()
-	_show_unlisted.text = "本机已下架"
-	_show_unlisted.toggled.connect(func(_on: bool): _render_catalog())
-	criteria.add_child(_show_unlisted)
-	_archive_ids = CheckButton.new()
-	_archive_ids.text = "已合并旧包"
-	_archive_ids.toggled.connect(func(_on: bool): _render_catalog())
-	criteria.add_child(_archive_ids)
-	_catalog_count = Label.new()
-	remote.add_child(_catalog_count)
-	_remote = ItemList.new()
-	_remote.select_mode = ItemList.SELECT_MULTI
-	_remote.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	_remote.custom_minimum_size.y = 135.0
-	_remote.multi_selected.connect(func(_index: int, _selected_now: bool): _update_catalog_details())
-	remote.add_child(_remote)
+	_search.text_changed.connect(func(_text): _render_catalog())
+	tools.add_child(_search)
+	_chip(tools, "刷新", _refresh_catalog)
+	_chip(tools, "筛选与来源", _toggle_filters)
+	_filters = VBoxContainer.new()
+	left.add_child(_filters)
+	_repo = _menu_style.call("field", "GitHub 仓库", 240.0)
+	_repo.text = _config.repository
+	_repo.text_submitted.connect(func(_text): _refresh_catalog())
+	_filters.add_child(_repo)
+	var opts := HFlowContainer.new()
+	_filters.add_child(opts)
+	_all_games = _filter(opts, "其他游戏版本")
+	_archive_ids = _filter(opts, "已退役")
+	_show_unlisted = _filter(opts, "本机已下架")
+	_filters.hide()
+	_catalog_count = _menu_style.call("hint", "正在核对游戏版本…")
+	_catalog_count.add_theme_font_size_override("font_size", 14)
+	_catalog_count.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	left.add_child(_catalog_count)
+	_remote = ModRows.new(_menu_style)
+	_remote.changed.connect(_update_catalog_details)
+	left.add_child(_remote)
+	var pick := HBoxContainer.new()
+	left.add_child(pick)
+	_chip(pick, "全选可安装项", _select_all.bind(_remote))
+	_chip(pick, "清空选择", _clear_selection.bind(_remote))
+	_toggle_listing = _chip(pick, "本机下架", _change_listing)
+	_toggle_listing.tooltip_text = "仅隐藏本机目录中的条目，可在筛选与来源中恢复。"
+	right.add_child(_menu_style.call("heading", "GitHub Releases"))
 	_versions = OptionButton.new()
 	_versions.fit_to_longest_item = false
+	_versions.clip_text = true
+	_versions.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	_versions.hide()
 	_versions.item_selected.connect(_pick_version)
-	remote.add_child(_versions)
+	var sample: Button = _menu_style.call("item", "", 0.0, true)
+	for key in ["normal", "hover", "pressed", "disabled", "focus"]:
+		_versions.add_theme_stylebox_override(key, sample.get_theme_stylebox(key))
+	_versions.add_theme_font_override("font", sample.get_theme_font("font"))
+	_versions.add_theme_font_size_override("font_size", 15)
+	sample.free()
+	right.add_child(_versions)
 	_details = RichTextLabel.new()
-	_details.custom_minimum_size.y = 90
-	remote.add_child(_details)
-	var remote_actions := HFlowContainer.new()
-	remote.add_child(remote_actions)
-	_button(remote_actions, "全选结果", _select_all.bind(_remote))
-	_toggle_listing = _button(remote_actions, "本机下架", _change_listing)
-	_toggle_listing.tooltip_text = "只改变本机目录。可在「本机已下架」中恢复，已安装的模组保持原状。"
-	_remote_buttons.append(_button(remote_actions, "仅下载", _remote_action.bind(true)))
-	_remote_buttons.append(_button(remote_actions, "安装或更新模组", _remote_action.bind(false)))
-	var local := VBoxContainer.new()
-	local.name = "本机模组"
-	tabs.add_child(local)
-	_local = ItemList.new()
-	_local.select_mode = ItemList.SELECT_MULTI
-	_local.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	_local.custom_minimum_size.y = 135.0
-	_local.multi_selected.connect(func(_index: int, _selected_now: bool): _update_local_buttons())
-	local.add_child(_local)
-	var local_actions := HFlowContainer.new()
-	local.add_child(local_actions)
-	_button(local_actions, "刷新", _refresh_local)
-	_button(local_actions, "全选", _select_all.bind(_local))
-	_local_buttons.append(_button(local_actions, "启用", _local_action.bind("enable")))
-	_local_buttons.append(_button(local_actions, "停用", _local_action.bind("disable")))
-	_local_buttons.append(_button(local_actions, "卸载", _local_action.bind("remove")))
-	_button(local_actions, "安装 ZIP", _choose_archive)
-	tabs.set_tab_title(0, "全部模组")
-	tabs.set_tab_title(1, "本机模组")
-	tabs.current_tab = 0
-	_status = Label.new()
+	_details.add_theme_font_override("normal_font", title.get_theme_font("font"))
+	_details.add_theme_font_size_override("normal_font_size", 16)
+	_details.add_theme_constant_override("line_separation", 6)
+	_details.add_theme_color_override("default_color", _menu_style.get_script_constant_map().get("INK", Color.WHITE))
+	_details.custom_minimum_size.y = 98
+	_details.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	right.add_child(_details)
+	_primary = _button(right, "在线安装或更新", _remote_action.bind(false))
+	_primary.add_theme_color_override("font_color", _menu_style.get_script_constant_map().get("ACCENT", Color.WHITE))
+	_remote_buttons.append(_button(right, "仅下载", _remote_action.bind(true)))
+	_remote_buttons.append(_primary)
+	_local_page = _columns(body)
+	var installed := _column(_local_page)
+	_local = ModRows.new(_menu_style)
+	_local.changed.connect(_update_local_buttons)
+	installed.add_child(_local)
+	var local_bar := HBoxContainer.new()
+	installed.add_child(local_bar)
+	_chip(local_bar, "全选", _select_all.bind(_local))
+	_chip(local_bar, "清空选择", _clear_selection.bind(_local))
+	_chip(local_bar, "刷新", _refresh_local)
+	var actions := _column(_local_page)
+	actions.add_child(_menu_style.call("heading", "本机模组"))
+	_local_note = _menu_style.call("hint", "")
+	_local_note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_local_note.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	actions.add_child(_local_note)
+	_local_buttons.append(_button(actions, "启用", _local_action.bind("enable")))
+	_local_buttons.append(_button(actions, "停用", _local_action.bind("disable")))
+	_local_buttons.append(_button(actions, "卸载", _local_action.bind("remove")))
+	_button(actions, "离线导入 ZIP", _choose_archive)
+	body.add_child(_menu_style.call("rule", 0.0))
+	_status = _menu_style.call("hint", "Ctrl 多选，Shift 连选。")
 	_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_status.text = "Ctrl 多选，Shift 连选。操作完成后会提示生效状态。"
+	_status.add_theme_font_size_override("font_size", 15)
+	_status.custom_minimum_size.y = 34
 	body.add_child(_status)
+	_switch_page(true)
+	_update_catalog_details()
 	_picker = FileDialog.new()
 	_picker.access = FileDialog.ACCESS_FILESYSTEM
 	_picker.file_mode = FileDialog.FILE_MODE_OPEN_FILES
 	_picker.add_filter("*.zip", "Defilade 模组包")
 	_picker.files_selected.connect(func(paths: PackedStringArray): _start_operation({"action": "archive", "paths": Array(paths)}))
 	add_child(_picker)
-	_operation = AcceptDialog.new()
-	_operation.title = "正在处理模组"
-	_operation.dialog_close_on_escape = false
-	_operation.exclusive = true
-	_operation.transient = true
-	_operation.borderless = true
-	add_child(_operation)
-	_operation.get_ok_button().hide()
-	_operation.get_label().hide()
-	var progress_box := VBoxContainer.new()
-	progress_box.add_theme_constant_override("separation", 10)
-	progress_box.custom_minimum_size.x = 400
-	_operation.add_child(progress_box)
-	_operation_title = Label.new()
-	_operation_title.add_theme_font_size_override("font_size", 18)
+	_operation = VBoxContainer.new()
+	_operation.custom_minimum_size.y = 34
+	_operation.add_theme_constant_override("separation", 6)
+	body.add_child(_operation)
+	var progress_line := HBoxContainer.new()
+	progress_line.add_theme_constant_override("separation", 16)
+	_operation.add_child(progress_line)
+	_operation_title = _menu_style.call("hint", "")
+	_operation_title.add_theme_font_size_override("font_size", 15)
 	_operation_title.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
-	progress_box.add_child(_operation_title)
+	_operation_title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	progress_line.add_child(_operation_title)
+	_operation_status = _menu_style.call("hint", "")
+	_operation_status.add_theme_font_size_override("font_size", 15)
+	progress_line.add_child(_operation_status)
 	_operation_bar = ProgressBar.new()
 	_operation_bar.show_percentage = false
-	_operation_bar.custom_minimum_size.y = 18
-	progress_box.add_child(_operation_bar)
-	_operation_status = Label.new()
-	_operation_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	progress_box.add_child(_operation_status)
+	_operation_bar.custom_minimum_size.y = 4
+	var accent: Color = _menu_style.get_script_constant_map().get("ACCENT", Color("daba74"))
+	var track := StyleBoxFlat.new()
+	track.bg_color = Color(1, 1, 1, 0.13)
+	var fill := StyleBoxFlat.new()
+	fill.bg_color = accent
+	_operation_bar.add_theme_stylebox_override("background", track)
+	_operation_bar.add_theme_stylebox_override("fill", fill)
+	_operation.add_child(_operation_bar)
+	_operation.hide()
 	_update_local_buttons()
 	_panel.hide()
+
+
+func _columns(body: Control) -> HBoxContainer:
+	var row := HBoxContainer.new()
+	row.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	row.add_theme_constant_override("separation", 32)
+	body.add_child(row)
+	return row
+
+
+func _column(page: Control) -> VBoxContainer:
+	var column := VBoxContainer.new()
+	column.add_theme_constant_override("separation", 11)
+	column.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	page.add_child(column)
+	return column
+
+
+func _chip(parent: Control, text: String, action: Callable) -> Button:
+	var btn := Button.new()
+	_menu_style.call("chip", btn, text)
+	btn.focus_mode = Control.FOCUS_ALL
+	btn.custom_minimum_size.y = 34
+	btn.add_theme_font_size_override("font_size", 15)
+	btn.custom_minimum_size.x = maxf(60, btn.get_minimum_size().x + 22)
+	btn.pressed.connect(action)
+	parent.add_child(btn)
+	return btn
+
+
+func _filter(parent: Control, text: String) -> Button:
+	var btn := _chip(parent, text, _render_catalog)
+	btn.toggle_mode = true
+	return btn
+
+
+func _clear_selection(list: ModRows) -> void:
+	list.deselect_all()
+	list.changed.emit()
+
+
+func _switch_page(online: bool) -> void:
+	_online_page.visible = online
+	_local_page.visible = not online
+	_online_tab.toggle_mode = true
+	_local_tab.toggle_mode = true
+	_online_tab.set_pressed_no_signal(online)
+	_local_tab.set_pressed_no_signal(not online)
+
+
+func _toggle_filters() -> void:
+	_filters.visible = not _filters.visible
 
 
 func _button(parent: Control, title: String, action: Callable) -> Button:
 	var button: Button = _menu_style.call("item", title, 0.0, true) if _menu_style != null else Button.new()
 	button.text = title
+	button.custom_minimum_size.y = 44
 	button.pressed.connect(action)
 	parent.add_child(button)
 	return button
@@ -234,6 +397,7 @@ func _open() -> void:
 		return
 	_menu.get("_main_page").hide()
 	_layout_page()
+	_switch_page(true)
 	_panel.show()
 	if _manager_written_version.is_empty():
 		_refresh_local()
@@ -241,6 +405,8 @@ func _open() -> void:
 
 
 func _close() -> void:
+	if _busy:
+		return
 	_panel.hide()
 	if is_instance_valid(_menu):
 		_menu.call("_show_page", false)
@@ -251,15 +417,15 @@ func _close() -> void:
 func _layout_page() -> void:
 	var home := _menu.get("_main_page") as Control if is_instance_valid(_menu) else null
 	var origin := home.get_global_rect().position if is_instance_valid(home) else Vector2(32.0, 120.0)
-	origin.y = minf(origin.y, _root.size.y * 0.36)
+	origin.y = minf(origin.y, minf(_root.size.y * 0.36, maxf(28, _root.size.y - 565)))
 	_panel.offset_left = origin.x
 	_panel.offset_top = origin.y
-	_panel.offset_right = -maxf(24.0, _root.size.x - origin.x - 940.0)
-	_panel.offset_bottom = -32.0
+	_panel.offset_right = -maxf(24.0, _root.size.x - origin.x - 1010.0)
+	_panel.offset_bottom = -94.0
 
 
 func _input(event: InputEvent) -> void:
-	if is_instance_valid(_panel) and _panel.visible and not _busy and event.is_action_pressed("ui_cancel"):
+	if is_instance_valid(_panel) and _panel.visible and event.is_action_pressed("ui_cancel"):
 		_close()
 		get_viewport().set_input_as_handled()
 
@@ -369,9 +535,6 @@ func _refresh_catalog(reuse_startup := false) -> void:
 			for row: Variant in saved.rows:
 				if row is Dictionary and row.has("id") and row.has("version"):
 					_catalog.append(row)
-		if _catalog.is_empty() and repository.to_lower() == str(_config.repository).to_lower():
-			for row: Dictionary in _config.get("offline", []):
-				_catalog.append(row)
 	# The version check already reads every release. Share it when opening the default list.
 	if reuse_startup and repository.to_lower() == str(_config.repository).to_lower():
 		if _version_pending:
@@ -441,7 +604,11 @@ func _compatible(row: Dictionary) -> bool:
 
 
 func _retired(id: String) -> bool:
-	return _catalog_repository.to_lower() == str(_config.repository).to_lower() and _config.get("merged", {}).has(id)
+	return _catalog_repository.to_lower() == str(_config.repository).to_lower() and (_config.get("merged", {}).has(id) or _retired_here(id))
+
+
+func _retired_here(id: String) -> bool:
+	return id in _config.get("retired_builds", {}).get(_build_hash, [])
 
 
 func _pick_version(index: int) -> void:
@@ -456,7 +623,6 @@ func _render_catalog() -> void:
 	_remote.clear()
 	var hidden := 0
 	var installable := 0
-	var total := 0
 	_releases.clear()
 	for release: Dictionary in _catalog:
 		if _retired(release.id) != _archive_ids.button_pressed:
@@ -473,11 +639,13 @@ func _render_catalog() -> void:
 				break
 			if not _compatible(row) and _compatible(candidate):
 				row = candidate
+		if not _all_games.button_pressed and not _archive_ids.button_pressed and not _show_unlisted.button_pressed and _build_hash in _config.get("builds", {}) and not _compatible(row):
+			if not versions.any(func(v): return _compatible(v)):
+				continue
 		var unlisted := _unlisted.has(id)
 		hidden += int(unlisted)
 		if unlisted != _show_unlisted.button_pressed:
 			continue
-		total += 1
 		var info: Dictionary = _descriptions.get(row.get("info_digest", ""), {})
 		var title: String = info.get("title", row.get("title", id))
 		var terms := "%s %s %s %s" % [title, id, info.get("description", row.get("description", "")), " ".join(info.get("authors", []))]
@@ -497,8 +665,7 @@ func _render_catalog() -> void:
 			installable += 1
 			if not local.is_empty() and _newer(str(local.version), row.version) and _picks.has(id):
 				state = "将回退至所选版本"
-		var index := _remote.add_item("%s  %s  ·  %s  ·  %s" % [title, row.version, _supports(row), state])
-		_remote.set_item_metadata(index, row)
+		var index := _remote.append(row, title, state, _supports(row))
 		if selected_ids.has(id):
 			_remote.select(index, false)
 	var sync := "同步中…" if _catalog_pending else "已同步"
@@ -507,7 +674,7 @@ func _render_catalog() -> void:
 	if not _catalog_pending and not _catalog_synced:
 		sync = "尚未同步" if _catalog.is_empty() else "本机目录"
 	_show_unlisted.text = "本机已下架 (%d)" % hidden
-	_catalog_count.text = "当前游戏 %s  ·  显示 %d / %d  ·  可安装 %d  ·  %s" % [_build_name(_build_hash), _remote.item_count, total, installable, sync]
+	_catalog_count.text = "%s   /   可安装 %d   /   %s" % [_build_name(_build_hash), installable, sync]
 	_update_catalog_details()
 
 
@@ -525,17 +692,18 @@ func _update_catalog_details() -> void:
 		if not _compatible(item) or _retired(item.id):
 			can_install = false
 	_remote_buttons[1].disabled = _remote_buttons[1].disabled or not can_install
-	_remote_buttons[1].tooltip_text = "" if can_install else "未适配当前游戏或已合并的包只能下载"
+	_remote_buttons[1].tooltip_text = "" if can_install else "未适配当前游戏或已退役的包只能下载"
 	_versions.clear()
 	_versions.visible = items.size() == 1
 	if _versions.visible:
 		for choice: Dictionary in _releases[items[0].id]:
-			var text := "版本 %s  ·  %s  ·  %s" % [choice.version, _supports(choice), choice.tag]
+			var text := "选择版本   /   %s  ·  %s" % [choice.version, _supports(choice).split(" · ")[0]]
 			if not _compatible(choice) or _retired(choice.id):
 				text += "  ·  仅下载"
 			_versions.add_item(text)
 			var index := _versions.item_count - 1
 			_versions.set_item_metadata(index, choice)
+			_versions.get_popup().set_item_tooltip(index, _supports(choice) + "  /  " + str(choice.tag))
 			if choice.asset_id == items[0].asset_id:
 				_versions.select(index)
 		_versions.disabled = _busy
@@ -543,7 +711,7 @@ func _update_catalog_details() -> void:
 		_details.text = "已选 %d 个模组。单选可查看作者、版本和说明。" % items.size()
 	elif items.is_empty():
 		if _remote.item_count > 0:
-			_details.text = "单选模组可切换历史版本。仅下载的版本不适配当前游戏或已被合并。"
+			_details.text = "从 GitHub Releases 直接安装或更新，默认选择适配当前游戏的最新版本。单选可切换历史版本。"
 		elif _show_unlisted.button_pressed:
 			_details.text = "没有符合条件的已下架模组。关闭「本机已下架」可返回目录。"
 		elif not _catalog.is_empty():
@@ -567,43 +735,54 @@ func _update_catalog_details() -> void:
 					_info_failed[key] = true
 			if description.is_empty():
 				description = "说明加载失败，可刷新重试。" if _info_failed.has(key) else "正在读取发布说明…"
-		var version := "%s  %s" % [title, item.version]
+		var version: String = title
 		if not author.is_empty():
 			version += "  ·  作者 %s" % author
 		elif not str(info.get("maintainer", "")).is_empty():
 			version += "  ·  维护者 %s" % info.maintainer
 		if info.get("hot_reload", false):
 			version += "  ·  支持热重载"
-		_details.text = "%s\n%s" % [version, description if not description.is_empty() else "发布者未提供说明。"]
+		_details.text = "%s\n%s\n\n%s" % [version, _supports(item), description if not description.is_empty() else "发布者未提供说明。"]
 
 
-func _selected(list: ItemList) -> Array[Dictionary]:
+func _selected(list: ModRows) -> Array[Dictionary]:
 	var rows: Array[Dictionary] = []
 	for index: int in list.get_selected_items():
 		rows.append(list.get_item_metadata(index))
 	return rows
 
 
-func _selected_ids(list: ItemList) -> Dictionary:
+func _selected_ids(list: ModRows) -> Dictionary:
 	var ids := {}
 	for row: Dictionary in _selected(list):
 		ids[row.id] = true
 	return ids
 
 
-func _select_all(list: ItemList) -> void:
+func _select_all(list: ModRows) -> void:
 	for index: int in list.item_count:
+		if list == _remote and not _archive_ids.button_pressed:
+			var item: Dictionary = list.get_item_metadata(index)
+			if not _compatible(item):
+				list.deselect(index)
+				continue
 		list.select(index, false)
 	_update_catalog_details()
 	_update_local_buttons()
 
 
 func _update_local_buttons() -> void:
+	var selected := _selected(_local)
+	_local_note.text = "选择本机模组查看版本及可用操作。"
+	if selected.size() == 1:
+		_local_note.text = "%s   %s\n%s" % [selected[0].title, selected[0].version, _supports(selected[0])]
+	elif not selected.is_empty():
+		_local_note.text = "已选 %d 个模组" % selected.size()
 	var disabled := _busy or _local.get_selected_items().is_empty() or not _manager_written_version.is_empty()
 	for button: Button in _local_buttons:
 		button.disabled = disabled
 	for item: Dictionary in _selected(_local):
-		if not _compatible(item):
+		if not _compatible(item) or _retired_here(item.id):
 			_local_buttons[0].disabled = true
 
 
@@ -622,12 +801,41 @@ func _remote_action(download: bool) -> void:
 			_status.text = "选中的模组包含仅可下载的版本。"
 			return
 		item["explicit_version"] = _picks.get(item.id) == item.asset_id
+	if not download and _catalog_repository.to_lower() == str(_config.repository).to_lower():
+		var chosen := {}
+		for item: Dictionary in items:
+			chosen[item.id] = item
+		var cursor := 0
+		while cursor < items.size():
+			var item: Dictionary = items[cursor]
+			cursor += 1
+			var requirements: Dictionary = item.get("minimum_versions", {})
+			for base: String in requirements:
+				var minimum: String = requirements[base]
+				if _installed.has(base) and not _installed[base].enabled:
+					_status.text = "请先到本机模组启用 " + _installed[base].title
+					return
+				if chosen.has(base):
+					if _newer(minimum, chosen[base].version):
+						_status.text = "所选版本需要 %s %s 或更高版本。" % [chosen[base].title, minimum]
+						return
+					continue
+				if _installed.has(base) and not _newer(minimum, _installed[base].version):
+					continue
+				for candidate: Dictionary in _releases.get(base, []):
+					if _compatible(candidate) and not _retired(base) and not _unlisted.has(base) and not _newer(minimum, candidate.version):
+						chosen[base] = candidate
+						items.append(candidate.duplicate(true))
+						break
+				if not chosen.has(base):
+					_status.text = "缺少依赖 %s %s，请刷新目录或恢复本机上架。" % [base, minimum]
+					return
 	if not items.is_empty():
 		_start_operation({"action": "download" if download else "release", "assets": items})
 
 
 func _choose_archive() -> void:
-	if _manager_written_version.is_empty():
+	if not _busy and _manager_written_version.is_empty():
 		_picker.popup_centered_ratio(0.7)
 
 
@@ -685,7 +893,9 @@ func _start_operation(task: Dictionary) -> void:
 	_operation_bar.indeterminate = true
 	_operation_bar.value = 0
 	_operation_status.text = "正在确认 GitHub 版本…" if kind == "manager-update" else "正在准备操作…"
-	_operation.popup_centered(Vector2i(450, 126))
+	_status.hide()
+	_operation.show()
+	_back.disabled = true
 	_update_manager_button()
 	_update_local_buttons()
 	_update_catalog_details()
@@ -773,6 +983,8 @@ func _complete(kind: String, response: Dictionary, context := "") -> void:
 	if kind in ["apply", "download", "manager-update"]:
 		_busy = false
 		_operation.hide()
+		_status.show()
+		_back.disabled = false
 		get_tree().auto_accept_quit = _quit_enabled
 		if kind == "manager-update":
 			_manager_available_version = ""
@@ -825,6 +1037,9 @@ func _complete(kind: String, response: Dictionary, context := "") -> void:
 			if str(response.error).contains("backup catalog unavailable"):
 				_status.text = "GitHub 暂时无法连接，正在使用上次的目录。" if not _catalog.is_empty() else "暂时无法获取 GitHub 目录，请稍后刷新。"
 				return
+		if str(response.error).begins_with("Retired for"):
+			_status.text = "该模组在当前游戏版本已退役，仅保留历史下载。"
+			return
 		if str(response.error).begins_with("Incompatible or unspecified game build:"):
 			_status.text = "模组未声明支持当前游戏版本，已取消安装或启用。请在目录中选择与游戏匹配的版本。"
 			return
@@ -833,6 +1048,7 @@ func _complete(kind: String, response: Dictionary, context := "") -> void:
 	var data: Variant = response.data
 	match kind:
 		"build":
+			_config.merge(data.get("migration", {}), true)
 			_build_hash = data.hash
 			_render_catalog()
 			_update_local_buttons()
@@ -845,12 +1061,13 @@ func _complete(kind: String, response: Dictionary, context := "") -> void:
 				_installed[row.id] = row
 				var state := "启用" if row.enabled else "停用"
 				var migration: Dictionary = _config.get("merged", {}).get(row.id, {})
-				if not migration.is_empty():
+				if _retired_here(row.id):
+					state += " · 已退役，可卸载"
+				elif not migration.is_empty():
 					state += " · 已合并至 " + str(migration.into)
 				if _restart_required.has(row.id):
 					state += " · 待重启"
-				var index := _local.add_item("%s  %s  ·  %s  ·  %s" % [row.title, row.version, _supports(row), state])
-				_local.set_item_metadata(index, row)
+				var index := _local.append(row, row.title, state, _supports(row))
 				if selected_ids.has(row.id):
 					_local.select(index, false)
 			_update_local_buttons()

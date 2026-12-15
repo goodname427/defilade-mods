@@ -66,7 +66,7 @@ function Apply-Selection($Task) {
 try {
     $task = Get-Content -LiteralPath $Request -Raw -Encoding UTF8 | ConvertFrom-Json
     $result = switch ($task.action) {
-        'build' { @{ hash=(Get-GameBuild $game) } }
+        'build' { @{ hash=(Get-GameBuild $game); migration=(Get-LocalMigrationRules) } }
         'list' { @{ mods=@(Get-DefiladeMods $game | Where-Object id -notin 'defilade_manager','defilade_00_perf_bridge') } }
         'search' { ,@(Search $task) }
         'info' { Get-DefiladeReleaseInfo $task.asset }

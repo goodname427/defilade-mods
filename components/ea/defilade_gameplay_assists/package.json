@@ -9,6 +9,9 @@
       "保留随原文件提供的署名，未确认原作者"
     ],
     "distribution": "github",
+    "game_edition": "抢先体验",
+    "game_version": "0.1.238",
+    "steam_build_id": 27412137,
     "game_sha256": "e3c1729890c5a114df2a3c3455e533b1d5d481d12423d3271c1580c125f6d599",
     "requires": [],
     "hot_reload": true,
