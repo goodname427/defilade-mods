@@ -24,7 +24,7 @@
                  },
                  {
                      "id":  "defilade_manager",
-                     "version":  "1.7.1",
+                     "version":  "1.7.2",
                      "builds":  [
 
                                 ],
@@ -33,11 +33,11 @@
                                           },
                      "title":  "Defilade 模组管理器",
                      "description":  "",
-                     "release":  "Defilade 模组管理器 v1.7.1 · 在线模组管理",
-                     "tag":  "v1.7.1",
-                     "asset_id":  886297534,
-                     "size":  2868828,
-                     "digest":  "5516af3949ec1a53db54693fc9d0b527fa23fea9fd391887f47560fafed20af2",
+                     "release":  "Defilade 模组管理器 v1.7.2 · 兼容游戏资源更新",
+                     "tag":  "v1.7.2",
+                     "asset_id":  886413047,
+                     "size":  2869599,
+                     "digest":  "6d5ed8098ff135dc6d4c81aa746b4427381d0524b575c21196cb0a13339fb04d",
                      "repository":  "goodname427/defilade-mods",
                      "info_asset":  null,
                      "info_digest":  {
@@ -148,7 +148,7 @@
                     },
                     {
                         "id":  "defilade_manager",
-                        "version":  "1.7.1",
+                        "version":  "1.7.2",
                         "builds":  [
 
                                    ],
@@ -157,11 +157,11 @@
                                              },
                         "title":  "Defilade 模组管理器",
                         "description":  "",
-                        "release":  "Defilade 模组管理器 v1.7.1 · 在线模组管理",
-                        "tag":  "v1.7.1",
-                        "asset_id":  886297534,
-                        "size":  2868828,
-                        "digest":  "5516af3949ec1a53db54693fc9d0b527fa23fea9fd391887f47560fafed20af2",
+                        "release":  "Defilade 模组管理器 v1.7.2 · 兼容游戏资源更新",
+                        "tag":  "v1.7.2",
+                        "asset_id":  886413047,
+                        "size":  2869599,
+                        "digest":  "6d5ed8098ff135dc6d4c81aa746b4427381d0524b575c21196cb0a13339fb04d",
                         "repository":  "goodname427/defilade-mods",
                         "info_asset":  null,
                         "info_digest":  {
