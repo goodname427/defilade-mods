@@ -4,23 +4,23 @@
     "rows":  [
                  {
                      "id":  "defilade_gameplay_assists",
-                     "version":  "1.1.0",
+                     "version":  "1.1.1",
                      "builds":  [
-                                    "e3c1729890c5a114df2a3c3455e533b1d5d481d12423d3271c1580c125f6d599"
+                                    "715d46b6dae6ab18f26589eedf69af5a17c68b9b952bcd7109ee54ce87bfa7a6"
                                 ],
                      "minimum_versions":  {
 
                                           },
                      "title":  "游戏体验优化",
                      "description":  "招募卡悬停显示当前阵营的原版用途说明。建造时显示基地与前哨预留区。可在 mod.cfg 单独关闭。",
-                     "release":  "Defilade 抢先体验 0.1.238 · 历史模组 1",
-                     "tag":  "ea-0.1.238-1",
-                     "asset_id":  886119458,
-                     "size":  7964,
-                     "digest":  "78715ca9b990315325a0093954f97152f04aa827fcd6881ba796f52966a9e774",
+                     "release":  "Defilade 抢先体验 0.1.239 · 原版玩法菜单与合作求生",
+                     "tag":  "ea-0.1.239-1",
+                     "asset_id":  886410024,
+                     "size":  7955,
+                     "digest":  "c540c96b65efb1d71dd2e276c1b93d844ed14a50621602eade4da07bef4baa18",
                      "repository":  "goodname427/defilade-mods",
-                     "info_asset":  886119042,
-                     "info_digest":  "54e60bbeb8d2466a12a8c18be004ac27dd72637bd1d78ab1c562eba4939767b3"
+                     "info_asset":  886409981,
+                     "info_digest":  "fffdc7581d6fd3e7dd0c3db5ab64341e6e569f7070eebf3123d268d1a7e0ba2b"
                  },
                  {
                      "id":  "defilade_manager",
@@ -46,66 +46,86 @@
                  },
                  {
                      "id":  "defilade_match_trainer",
-                     "version":  "1.2.0",
+                     "version":  "1.2.1",
                      "builds":  [
-                                    "e3c1729890c5a114df2a3c3455e533b1d5d481d12423d3271c1580c125f6d599"
+                                    "715d46b6dae6ab18f26589eedf69af5a17c68b9b952bcd7109ee54ce87bfa7a6"
                                 ],
                      "minimum_versions":  {
 
                                           },
                      "title":  "对局修改器",
-                     "description":  "单人 RTS 和双人训练房。点左上角「修改器」补给、补人力或加票。联机需双方安装玩法扩展与修改器，房主可为双方发放资源。",
-                     "release":  "Defilade 抢先体验 0.1.238 · 历史模组 2",
-                     "tag":  "ea-0.1.238-2",
-                     "asset_id":  886249445,
-                     "size":  6246,
-                     "digest":  "e5111d75c76b02a31df60e96f30110b66ae60427b4d9535d2f4275d3a7a16354",
+                     "description":  "单人和原版双人直连 RTS 对局中，点左上角「修改器」调整补给、人力和票数。联机需双方同意，由房主为双方发放。",
+                     "release":  "Defilade 抢先体验 0.1.239 · 原版玩法菜单与合作求生",
+                     "tag":  "ea-0.1.239-1",
+                     "asset_id":  886410132,
+                     "size":  5592,
+                     "digest":  "4c6bf5e0fb2da785d19444c3197eff1790dd737f5685ed5bce9a645ca50205d5",
                      "repository":  "goodname427/defilade-mods",
-                     "info_asset":  886249053,
-                     "info_digest":  "def1eafb06547a10cd460fe5a3e21e2599d51a3230e5f423a5530d500b978ef2"
+                     "info_asset":  886410075,
+                     "info_digest":  "555b8e984e298fd0f0df0c448c6424e5c0484fd2d20fd6648dd5192134330a68"
                  },
                  {
                      "id":  "defilade_play_modes",
-                     "version":  "1.4.0",
+                     "version":  "1.4.1",
                      "builds":  [
-                                    "e3c1729890c5a114df2a3c3455e533b1d5d481d12423d3271c1580c125f6d599"
+                                    "715d46b6dae6ab18f26589eedf69af5a17c68b9b952bcd7109ee54ce87bfa7a6"
                                 ],
                      "minimum_versions":  {
 
                                           },
                      "title":  "玩法扩展",
-                     "description":  "单人及多人玩法的基础框架。提供原版地图、对局设置与扩展联机入口。另装玩法模组后显示相应入口。",
-                     "release":  "Defilade 抢先体验 0.1.238 · 历史模组 2",
-                     "tag":  "ea-0.1.238-2",
-                     "asset_id":  886250564,
-                     "size":  8719,
-                     "digest":  "1f70fe5355468cf23624d603918e4a46d55d0cb26ebe6d272bbb745904b95a90",
+                     "description":  "供玩法模组将新玩法接入原版单人和多人菜单。单独安装不增加玩法。",
+                     "release":  "Defilade 抢先体验 0.1.239 · 原版玩法菜单与合作求生",
+                     "tag":  "ea-0.1.239-1",
+                     "asset_id":  886410281,
+                     "size":  6861,
+                     "digest":  "59ea04e638150567199a2643071120424043b2fcc7bb9821ddd26485bf15eb87",
                      "repository":  "goodname427/defilade-mods",
-                     "info_asset":  886249921,
-                     "info_digest":  "3ded65db3c3a2e2db834230f11fe20c6bfaed05dc2c61443e43bcda2f12d573a"
+                     "info_asset":  886410214,
+                     "info_digest":  "ac844b033b0c359dd3f084356dbb1e6600ac79f1e95e45ff0d25905b00c62647"
                  },
                  {
                      "id":  "defilade_zombie_survival",
-                     "version":  "0.16.0",
+                     "version":  "0.16.1",
                      "builds":  [
-                                    "e3c1729890c5a114df2a3c3455e533b1d5d481d12423d3271c1580c125f6d599"
+                                    "715d46b6dae6ab18f26589eedf69af5a17c68b9b952bcd7109ee54ce87bfa7a6"
                                 ],
                      "minimum_versions":  {
-                                              "defilade_play_modes":  "1.4.0"
+                                              "defilade_play_modes":  "1.4.1"
                                           },
                      "title":  "僵尸求生",
-                     "description":  "基于玩法扩展 1.4.0。单人或合作防守，支持自定义地图、尸潮与开局资源。",
-                     "release":  "Defilade 抢先体验 0.1.238 · 历史模组 2",
-                     "tag":  "ea-0.1.238-2",
-                     "asset_id":  886251659,
-                     "size":  3395268,
-                     "digest":  "8bffcd0dbab90d3e1f89621c3f087edd55d85bb4382d028f872731c7c5f1412e",
+                     "description":  "需要玩法扩展 1.4.1。单人或原版双人直连合作防守，支持自定义地图、尸潮和开局资源。",
+                     "release":  "Defilade 抢先体验 0.1.239 · 原版玩法菜单与合作求生",
+                     "tag":  "ea-0.1.239-1",
+                     "asset_id":  886410411,
+                     "size":  3395330,
+                     "digest":  "9db5fa5e49fd5e40438907080250d36c81e0c9ea85107eba4a14cb45a473b76f",
                      "repository":  "goodname427/defilade-mods",
-                     "info_asset":  886251103,
-                     "info_digest":  "a1e4803fd3bec2652845359d499f56e712e7032bab68d482493be735c2a17f7c"
+                     "info_asset":  886410347,
+                     "info_digest":  "2d7207689cb4dbd4d32508f1dd8438363387b5cc51aa1763a49639b2e2522263"
                  }
              ],
     "history":  [
+                    {
+                        "id":  "defilade_gameplay_assists",
+                        "version":  "1.1.1",
+                        "builds":  [
+                                       "715d46b6dae6ab18f26589eedf69af5a17c68b9b952bcd7109ee54ce87bfa7a6"
+                                   ],
+                        "minimum_versions":  {
+
+                                             },
+                        "title":  "游戏体验优化",
+                        "description":  "招募卡悬停显示当前阵营的原版用途说明。建造时显示基地与前哨预留区。可在 mod.cfg 单独关闭。",
+                        "release":  "Defilade 抢先体验 0.1.239 · 原版玩法菜单与合作求生",
+                        "tag":  "ea-0.1.239-1",
+                        "asset_id":  886410024,
+                        "size":  7955,
+                        "digest":  "c540c96b65efb1d71dd2e276c1b93d844ed14a50621602eade4da07bef4baa18",
+                        "repository":  "goodname427/defilade-mods",
+                        "info_asset":  886409981,
+                        "info_digest":  "fffdc7581d6fd3e7dd0c3db5ab64341e6e569f7070eebf3123d268d1a7e0ba2b"
+                    },
                     {
                         "id":  "defilade_gameplay_assists",
                         "version":  "1.1.0",
@@ -150,6 +170,26 @@
                     },
                     {
                         "id":  "defilade_match_trainer",
+                        "version":  "1.2.1",
+                        "builds":  [
+                                       "715d46b6dae6ab18f26589eedf69af5a17c68b9b952bcd7109ee54ce87bfa7a6"
+                                   ],
+                        "minimum_versions":  {
+
+                                             },
+                        "title":  "对局修改器",
+                        "description":  "单人和原版双人直连 RTS 对局中，点左上角「修改器」调整补给、人力和票数。联机需双方同意，由房主为双方发放。",
+                        "release":  "Defilade 抢先体验 0.1.239 · 原版玩法菜单与合作求生",
+                        "tag":  "ea-0.1.239-1",
+                        "asset_id":  886410132,
+                        "size":  5592,
+                        "digest":  "4c6bf5e0fb2da785d19444c3197eff1790dd737f5685ed5bce9a645ca50205d5",
+                        "repository":  "goodname427/defilade-mods",
+                        "info_asset":  886410075,
+                        "info_digest":  "555b8e984e298fd0f0df0c448c6424e5c0484fd2d20fd6648dd5192134330a68"
+                    },
+                    {
+                        "id":  "defilade_match_trainer",
                         "version":  "1.2.0",
                         "builds":  [
                                        "e3c1729890c5a114df2a3c3455e533b1d5d481d12423d3271c1580c125f6d599"
@@ -190,6 +230,26 @@
                     },
                     {
                         "id":  "defilade_play_modes",
+                        "version":  "1.4.1",
+                        "builds":  [
+                                       "715d46b6dae6ab18f26589eedf69af5a17c68b9b952bcd7109ee54ce87bfa7a6"
+                                   ],
+                        "minimum_versions":  {
+
+                                             },
+                        "title":  "玩法扩展",
+                        "description":  "供玩法模组将新玩法接入原版单人和多人菜单。单独安装不增加玩法。",
+                        "release":  "Defilade 抢先体验 0.1.239 · 原版玩法菜单与合作求生",
+                        "tag":  "ea-0.1.239-1",
+                        "asset_id":  886410281,
+                        "size":  6861,
+                        "digest":  "59ea04e638150567199a2643071120424043b2fcc7bb9821ddd26485bf15eb87",
+                        "repository":  "goodname427/defilade-mods",
+                        "info_asset":  886410214,
+                        "info_digest":  "ac844b033b0c359dd3f084356dbb1e6600ac79f1e95e45ff0d25905b00c62647"
+                    },
+                    {
+                        "id":  "defilade_play_modes",
                         "version":  "1.4.0",
                         "builds":  [
                                        "e3c1729890c5a114df2a3c3455e533b1d5d481d12423d3271c1580c125f6d599"
@@ -227,6 +287,26 @@
                         "repository":  "goodname427/defilade-mods",
                         "info_asset":  886120471,
                         "info_digest":  "9aaeee1083b4dd983653b7fc741eece0ca3e9eac641b4921877c60831a1fa09c"
+                    },
+                    {
+                        "id":  "defilade_zombie_survival",
+                        "version":  "0.16.1",
+                        "builds":  [
+                                       "715d46b6dae6ab18f26589eedf69af5a17c68b9b952bcd7109ee54ce87bfa7a6"
+                                   ],
+                        "minimum_versions":  {
+                                                 "defilade_play_modes":  "1.4.1"
+                                             },
+                        "title":  "僵尸求生",
+                        "description":  "需要玩法扩展 1.4.1。单人或原版双人直连合作防守，支持自定义地图、尸潮和开局资源。",
+                        "release":  "Defilade 抢先体验 0.1.239 · 原版玩法菜单与合作求生",
+                        "tag":  "ea-0.1.239-1",
+                        "asset_id":  886410411,
+                        "size":  3395330,
+                        "digest":  "9db5fa5e49fd5e40438907080250d36c81e0c9ea85107eba4a14cb45a473b76f",
+                        "repository":  "goodname427/defilade-mods",
+                        "info_asset":  886410347,
+                        "info_digest":  "2d7207689cb4dbd4d32508f1dd8438363387b5cc51aa1763a49639b2e2522263"
                     },
                     {
                         "id":  "defilade_zombie_survival",
