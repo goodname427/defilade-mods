@@ -58,15 +58,10 @@ func mode_description(_option: int) -> String:
 	return "修筑工事，生产载具，守住逐波增强的尸潮。"
 
 
-func _supported(build: Dictionary) -> bool:
-	return build.get("VERSION") == "0.1.239" and build.get("STAMP") == "15 Dec 16:20"
-
-
 func _ready() -> void:
 	layer = 102
 	process_mode = Node.PROCESS_MODE_ALWAYS
-	var stamp := load("res://scripts/core/build_stamp.gd") as Script
-	if stamp == null or not _supported(stamp.get_script_constant_map()):
+	if not preload("compatibility.gd").supports_current_game():
 		set_process(false)
 		set_physics_process(false)
 		return
@@ -186,6 +181,10 @@ func _start_match(seed_value: int, players: int, map := {}, lobby: Node = null) 
 	if not is_instance_valid(game) or game.get("supply") == null:
 		_restore_economy()
 		return false
+	return _begin_survival(game, seed_used, players, rules)
+
+
+func _begin_survival(game: Node, seed_used: int, players: int, rules: Dictionary) -> bool:
 	var net_game := game.get_node_or_null("NetGame")
 	# Fingerprint the generated map before applying survival-only changes.
 	var map_fingerprint: Dictionary = net_game.call("fingerprint") if players > 1 and is_instance_valid(net_game) else {}
@@ -400,7 +399,17 @@ func _clear_match() -> void:
 const T := preload("strains.gd")
 var _preset_name := "经典防守"
 
-func setup_options(cooperative := false) -> Control:
+func setup_options(cooperative := false, draft := {}) -> Control:
+	# Steam settings are a private draft until the owner applies them.
+	var editing := not draft.is_empty()
+	var values: Dictionary = draft if editing else _match_options
+	var selected := _preset_name
+	if editing:
+		selected = "自定义"
+		for title in T.PRESETS:
+			if values == Survival.normalise_options(T.preset(title)):
+				selected = title
+				break
 	var settings := VBoxContainer.new()
 	settings.add_theme_constant_override("separation",10)
 	settings.set_meta(&"grouped_rules",true)
@@ -421,9 +430,9 @@ func setup_options(cooperative := false) -> Control:
 	preset.name="presets"
 	for title in T.PRESETS:preset.add_item(title)
 	preset.add_item("自定义")
-	preset.select(T.PRESETS.keys().find(_preset_name) if T.PRESETS.has(_preset_name) else T.PRESETS.size())
+	preset.select(T.PRESETS.keys().find(selected) if T.PRESETS.has(selected) else T.PRESETS.size())
 	var dirty:=func():
-		_preset_name="自定义"
+		if not editing: _preset_name="自定义"
 		preset.select(T.PRESETS.size())
 	var labels: Dictionary={}
 	for heading: String in groups:
@@ -433,7 +442,9 @@ func setup_options(cooperative := false) -> Control:
 		var stack:=VBoxContainer.new()
 		stack.add_theme_constant_override("separation",6)
 		panel.add_child(stack)
-		stack.add_child(style.call("heading",heading))
+		var section: Label = style.call("heading",heading)
+		section.add_theme_color_override("font_color", style.get_script_constant_map().get("ACCENT", Color.WHITE))
+		stack.add_child(section)
 		if heading=="对局预设": stack.add_child(preset)
 		if heading=="丧尸种类":
 			var expand:Button=style.call("item","调整权重和首次出场波次  ›",0.0,true)
@@ -458,7 +469,7 @@ func setup_options(cooperative := false) -> Control:
 				label.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 				row.add_child(label)
 				for field in [key,key+"_first"]:
-					row.add_child(_spin(field,controls,dirty))
+					row.add_child(_spin(field,controls,dirty,values))
 		for key: String in groups[heading]:
 			var option: Array = Survival.OPTIONS[key]
 			var row := HBoxContainer.new()
@@ -474,40 +485,41 @@ func setup_options(cooperative := false) -> Control:
 				var toggle:=CheckButton.new()
 				toggle.name=key
 				controls[key]=toggle
-				toggle.button_pressed=bool(_match_options[key])
+				toggle.button_pressed=bool(values[key])
 				toggle.toggled.connect(func(on):
-					_match_options[key]=int(on)
+					values[key]=int(on)
 					dirty.call())
 				row.add_child(toggle)
 			else:
-				row.add_child(_spin(key,controls,dirty))
+				row.add_child(_spin(key,controls,dirty,values))
 			stack.add_child(row)
 	var limit := func(_value: float = 0.0):
 		controls.waves.max_value = minf(24, floorf((controls.duration.value * 60 - controls.prep.value) / 45))
-		_match_options.waves = int(controls.waves.value)
-		labels.duration.text="初始周期时长" if _match_options.endless else "坚守时长"
-		labels.waves.text="初始周期波数" if _match_options.endless else "尸潮波数"
-		controls.blood_moon.disabled=not _match_options.daynight
+		values.waves = int(controls.waves.value)
+		labels.duration.text="初始周期时长" if values.endless else "坚守时长"
+		labels.waves.text="初始周期波数" if values.endless else "尸潮波数"
+		controls.blood_moon.disabled=not values.daynight
 	controls.duration.value_changed.connect(limit)
 	controls.prep.value_changed.connect(limit)
 	controls.endless.toggled.connect(func(_on):limit.call())
 	controls.daynight.toggled.connect(func(_on):limit.call())
 	preset.item_selected.connect(func(i):
 		if i>=T.PRESETS.size():return
-		_preset_name=T.PRESETS.keys()[i]
-		_match_options=Survival.normalise_options(T.preset(_preset_name))
+		var title: String = T.PRESETS.keys()[i]
+		if not editing: _preset_name=title
+		values.merge(Survival.normalise_options(T.preset(title)),true)
 		controls.waves.max_value=24
 		for key in controls:
 			if controls[key] is CheckButton:
-				controls[key].set_pressed_no_signal(bool(_match_options[key]))
+				controls[key].set_pressed_no_signal(bool(values[key]))
 			else:
-				controls[key].set_value_no_signal(_match_options[key])
+				controls[key].set_value_no_signal(values[key])
 		limit.call())
 	limit.call()
 	return settings
 
 
-func _spin(key:String,controls:Dictionary,dirty:Callable)->SpinBox:
+func _spin(key:String,controls:Dictionary,dirty:Callable,values:Dictionary)->SpinBox:
 	var option:Array=Survival.OPTIONS[key]
 	var spin:=SpinBox.new()
 	spin.name=key
@@ -516,10 +528,10 @@ func _spin(key:String,controls:Dictionary,dirty:Callable)->SpinBox:
 	spin.max_value=option[2]
 	spin.step=option[3]
 	spin.suffix=option[5]
-	spin.value=_match_options[key]
+	spin.value=values[key]
 	spin.get_line_edit().custom_minimum_size.x=76
 	spin.value_changed.connect(func(value:float):
-		_match_options[key]=int(value)
+		values[key]=int(value)
 		dirty.call())
 	return spin
 

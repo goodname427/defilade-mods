@@ -1,5 +1,50 @@
 extends Node
 
+# build_packages.py also embeds this class in each standalone mod.
+class GameVersions:
+	static func current() -> String:
+		var path := "res://scripts/core/build_stamp.gd"
+		var stamp := load(path) as Script if ResourceLoader.exists(path) else null
+		return str(stamp.get_script_constant_map().get("VERSION", "")) if stamp else ""
+
+	static func app_id() -> int:
+		return 5592220 if OS.has_feature("demo") else 5246700
+
+	static func number(value: String) -> int:
+		var parts := value.split(".")
+		if parts.size() != 3:
+			return -1
+		var result := 0
+		for part in parts:
+			if part.length() > 6 or not part.is_valid_int() or int(part) < 0 or str(int(part)) != part:
+				return -1
+			result = result * 1000000 + int(part)
+		return result
+
+	static func matches(rule: String, version: String) -> bool:
+		var actual := number(version)
+		if actual < 0 or rule.length() > 256:
+			return false
+		if rule == "*":
+			return true
+		if rule.begins_with(">="):
+			var terms := rule.split(" ")
+			if terms.size() != 2 or not terms[1].begins_with("<"):
+				return false
+			var low := number(terms[0].substr(2))
+			var inclusive := terms[1].begins_with("<=")
+			var high := number(terms[1].substr(2 if inclusive else 1))
+			return low >= 0 and actual >= low and (actual <= high if inclusive else actual < high)
+		var found := false
+		for item in rule.split(" || "):
+			var expected := number(item)
+			if expected < 0:
+				return false
+			found = found or actual == expected
+		return found
+# End GameVersions
+
+
 # Both pages use the same native option rows as the game settings.
 class ModRows extends ScrollContainer:
 	signal changed
@@ -107,6 +152,7 @@ var _search: LineEdit
 var _repo: LineEdit
 var _catalog_count: Label
 var _build_hash := ""
+var _game_version := ""
 var _versions: OptionButton
 var _archive_ids: Button
 var _all_games: Button
@@ -615,6 +661,15 @@ func _build_name(hash_text: String) -> String:
 
 
 func _supports(row: Dictionary) -> String:
+	if row.has("game_versions"):
+		var rule := str(row.game_versions)
+		var edition := "抢先体验" if int(row.get("game_app_id", 0)) == 5246700 else "Demo"
+		var label := rule.replace(" || ", "、").replace(">=", "≥").replace("<=", "≤")
+		if rule == "*":
+			label = "全版本"
+		elif rule.begins_with(">=") and " <=" in rule:
+			label = rule.substr(2).replace(" <=", " – ")
+		return "适配 %s %s" % [edition, label]
 	var names := PackedStringArray()
 	for hash_text: String in row.get("builds", []):
 		names.append(_build_name(hash_text))
@@ -622,7 +677,11 @@ func _supports(row: Dictionary) -> String:
 
 
 func _compatible(row: Dictionary) -> bool:
-	return not _build_hash.is_empty() and _build_hash in row.get("builds", [])
+	if _build_hash.is_empty():
+		return false
+	if row.has("game_versions"):
+		return int(row.get("game_app_id", 0)) == GameVersions.app_id() and GameVersions.matches(str(row.game_versions), _game_version)
+	return _build_hash in row.get("builds", [])
 
 
 func _retired(id: String) -> bool:
@@ -687,7 +746,9 @@ func _render_catalog() -> void:
 			state = "仅下载"
 		else:
 			installable += 1
-			if not local.is_empty() and _newer(str(local.version), row.version) and _picks.has(id):
+			if not local.is_empty() and not _compatible(local):
+				state = "将切换至兼容版本"
+			elif not local.is_empty() and _newer(str(local.version), row.version) and _picks.has(id):
 				state = "将回退至所选版本"
 		var index := _remote.append(row, title, state, _supports(row))
 		if selected_ids.has(id):
@@ -860,7 +921,7 @@ func _remote_action(download: bool) -> void:
 		if not download and (not _compatible(item) or _retired(item.id)):
 			_status.text = "选中的模组包含仅可下载的版本。"
 			return
-		item["explicit_version"] = _picks.get(item.id) == item.asset_id
+		item["explicit_version"] = _picks.get(item.id) == item.asset_id or (_installed.has(item.id) and not _compatible(_installed[item.id]))
 	if not download and _catalog_repository.to_lower() == str(_config.repository).to_lower():
 		var chosen := {}
 		for item: Dictionary in items:
@@ -880,12 +941,14 @@ func _remote_action(download: bool) -> void:
 						_status.text = "所选版本需要 %s %s 或更高版本。" % [chosen[base].title, minimum]
 						return
 					continue
-				if _installed.has(base) and not _newer(minimum, _installed[base].version):
+				if _installed.has(base) and _compatible(_installed[base]) and not _newer(minimum, _installed[base].version):
 					continue
 				for candidate: Dictionary in _releases.get(base, []):
 					if _compatible(candidate) and not _retired(base) and not _unlisted.has(base) and not _newer(minimum, candidate.version):
-						chosen[base] = candidate
-						items.append(candidate.duplicate(true))
+						var dependency := candidate.duplicate(true)
+						dependency["explicit_version"] = _installed.has(base) and not _compatible(_installed[base])
+						chosen[base] = dependency
+						items.append(dependency)
 						break
 				if not chosen.has(base):
 					_status.text = "缺少依赖 %s %s，请刷新目录或恢复本机上架。" % [base, minimum]
@@ -906,6 +969,9 @@ func _request(kind: String, task: Dictionary, context := "") -> bool:
 	var id := str(_sequence)
 	var input := _work.path_join(id + ".request.json")
 	var reply := _work.path_join(id + ".reply.json")
+	if task.action in ["build", "enable", "archive", "release"]:
+		task.game_version = GameVersions.current()
+		task.game_app_id = GameVersions.app_id()
 	if not _write_json(input, task):
 		_status.text = "写入管理请求失败。"
 		return false
@@ -1110,11 +1176,9 @@ func _complete(kind: String, response: Dictionary, context := "") -> void:
 		"build":
 			_config.merge(data.get("migration", {}), true)
 			_build_hash = data.hash
+			_game_version = GameVersions.current()
 			if not _config.builds.has(_build_hash):
-				var stamp_path := "res://scripts/core/build_stamp.gd"
-				var stamp := load(stamp_path) as Script if ResourceLoader.exists(stamp_path) else null
-				var version := str(stamp.get_script_constant_map().get("VERSION", "")) if stamp else ""
-				_config.builds[_build_hash] = "当前游戏 %s · %s" % [version, _build_hash.left(8)]
+				_config.builds[_build_hash] = "当前游戏 %s · %s" % [_game_version, _build_hash.left(8)]
 			_render_catalog()
 			_update_local_buttons()
 		"local":

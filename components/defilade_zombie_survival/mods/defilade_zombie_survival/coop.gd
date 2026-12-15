@@ -62,7 +62,7 @@ func _process(delta: float) -> void:
 
 
 func is_survival_config(config: Object) -> bool:
-	return config != null and int(config.get("mode")) == _rts_mode and int(config.get("rts_tickets")) == MODE_TICKETS
+	return config != null and int(config.get("mode")) == _rts_mode and (config.has_meta(&"defilade_zombie_survival") or int(config.get("rts_tickets")) == MODE_TICKETS)
 
 
 func has_remote_view(game: Node) -> bool:

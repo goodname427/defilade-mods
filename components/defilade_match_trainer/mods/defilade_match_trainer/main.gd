@@ -30,8 +30,7 @@ var _match_id := 0
 
 func _ready() -> void:
 	set_process(false)
-	var build: Dictionary = load("res://scripts/core/build_stamp.gd").get_script_constant_map()
-	if build.get("VERSION") != "0.1.239" or build.get("STAMP") != "15 Dec 16:20":
+	if not preload("compatibility.gd").supports_current_game():
 		return
 	_split = load("res://scripts/core/solo_split.gd")
 	_multi = load("res://scripts/core/mp_split.gd")
@@ -132,7 +131,7 @@ func _listen(g: Node) -> void:
 
 
 func _word(yes: bool) -> String:
-	return ("同意" if yes else "取消") + "双人修改器 1.2.1 / " + str(_training_cfg.map_seed)
+	return ("同意" if yes else "取消") + "双人修改器 " + preload("compatibility.gd").MOD_VERSION + " / " + str(_training_cfg.map_seed)
 
 
 func _toggle_consent() -> void:

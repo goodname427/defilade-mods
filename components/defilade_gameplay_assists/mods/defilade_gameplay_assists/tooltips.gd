@@ -20,6 +20,10 @@ func _ready() -> void:
 	_tip.name = "UnitDescription"
 	_tip.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	var style: Script = load("res://scripts/ui/menu_style.gd")
+	if not style or not style.has_method("pane_panel") or not style.has_method("heading") or not style.has_method("hint"):
+		_tip.free()
+		set_process(false)
+		return
 	style.call("pane_panel", _tip, INSET)
 	add_child(_tip)
 	_tip.hide()
@@ -48,10 +52,12 @@ func _update_hover(hovered: Control, delta: float) -> void:
 	var command: Node
 	if card != null and game != null and game.has_method("net_build_match"):
 		command = game.get("command") as Node
-		if command != null:
+		if command != null and command.has_method("tool_label") and command.get_script().has_method("tool_note"):
 			var sidebar := command.get("_rts_sidebar") as CanvasLayer
 			if sidebar == null or not sidebar.visible or not card.is_visible_in_tree() or card.get_parent() != sidebar.get("_grid") or not card.get("is_unit") or not card.tooltip_text.is_empty():
 				command = null
+		else:
+			command = null
 	if command == null:
 		card = null
 

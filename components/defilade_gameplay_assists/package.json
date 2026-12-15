@@ -1,17 +1,19 @@
 {
   "metadata": {
     "id": "defilade_gameplay_assists",
-    "version": "1.1.1",
+    "version": "1.1.2",
     "title": "游戏体验优化",
+    "game_edition": "抢先体验",
+    "game_app_id": 5246700,
+    "game_versions": ">=0.1.238 <0.2.0",
+    "game_version": "0.1.239",
+    "steam_build_id": 27417096,
+    "game_sha256": "715d46b6dae6ab18f26589eedf69af5a17c68b9b952bcd7109ee54ce87bfa7a6",
     "maintainer": "goodname427",
     "credits": [
       "goodname427"
     ],
     "distribution": "github",
-    "game_edition": "抢先体验",
-    "game_version": "0.1.239",
-    "steam_build_id": 27417096,
-    "game_sha256": "715d46b6dae6ab18f26589eedf69af5a17c68b9b952bcd7109ee54ce87bfa7a6",
     "requires": [],
     "hot_reload": true,
     "description": "招募卡悬停显示当前阵营的原版用途说明。建造时显示基地与前哨预留区。可在 mod.cfg 单独关闭。"

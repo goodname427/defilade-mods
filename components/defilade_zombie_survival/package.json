@@ -1,23 +1,25 @@
 {
   "metadata": {
     "id": "defilade_zombie_survival",
-    "version": "0.16.1",
+    "version": "0.16.2",
     "title": "僵尸求生",
+    "game_edition": "抢先体验",
+    "game_app_id": 5246700,
+    "game_versions": ">=0.1.238 <=0.1.239",
+    "game_version": "0.1.239",
+    "steam_build_id": 27417096,
+    "game_sha256": "715d46b6dae6ab18f26589eedf69af5a17c68b9b952bcd7109ee54ce87bfa7a6",
     "maintainer": "goodname427",
     "credits": [
       "goodname427"
     ],
     "distribution": "github",
-    "game_edition": "抢先体验",
-    "game_version": "0.1.239",
-    "steam_build_id": 27417096,
-    "game_sha256": "715d46b6dae6ab18f26589eedf69af5a17c68b9b952bcd7109ee54ce87bfa7a6",
     "requires": [
       "defilade_play_modes"
     ],
-    "description": "需要玩法扩展 1.4.1。单人或原版双人直连合作防守，支持自定义地图、尸潮和开局资源。",
+    "description": "需要玩法扩展 1.4.2。单人或双人合作防守。Steam 房主在「对局 → 游戏」切到「僵尸求生」，通过「对局设置」调整尸潮和开局资源。也支持原版直连。",
     "minimum_versions": {
-      "defilade_play_modes": "1.4.1"
+      "defilade_play_modes": "1.4.2"
     }
   },
   "third_party_notice": "CC0 音效来源  artisticdude (CC0)、saturn91 (CC0)、Darsycho (CC0)、AntumDeluge (CC0)、StarNinjas (CC0)、Fantozzi (CC0)\n"

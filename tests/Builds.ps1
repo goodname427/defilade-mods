@@ -79,6 +79,33 @@ $module = Import-Module (Join-Path $PSScriptRoot '../manager/ModManager.psm1') -
         $legacyDemo = @{body="<!-- defilade:builds sample--1.0.0 $($script:Catalog.demo_hash) -->";assets=$releases[2].assets}
         if (@(Select-ReleaseRows $script:Catalog.repository @($legacyDemo) '' -History).Count) { throw 'Withdrawn Demo release visible' }
         if (@(Select-ReleaseRows 'example/other' @($legacyDemo) '' -History).Count -ne 1) { throw 'Other repository filtered' }
+        $unknown = 'b' * 64
+        $target = @{game_app_id=5246700;game_version='0.1.10'}
+        foreach ($case in @(
+            @('*',$true),@('0.1.9 || 0.1.10',$true),@('0.1.9 || 0.1.11',$false),
+            @('>=0.1.9 <=0.1.10',$true),@('>=0.1.9 <0.1.10',$false),@('>=0.1.10 <0.2.0',$true),
+            @('0.1.10 || invalid',$false),@('0.1.010',$false),@('',$false),@('>=0.2.0 <=0.1.1',$false)
+        )) {
+            $rule,$allow = $case
+            $pkg = @{id='example'; game_versions=$rule; game_app_id=5246700; game_sha256=$unknown}
+            $ok = $true
+            try { Assert-ModBuild $pkg $unknown $target } catch { $ok=$false }
+            if ($ok -ne $allow) { throw "Wrong eligibility for rule '$rule'" }
+        }
+        $pkg.game_versions='*'
+        foreach ($hash in $unknown,$script:Catalog.demo_hash) {
+            $denied=$false
+            try { Assert-ModBuild $pkg $hash } catch { $denied=$true }
+            if (!$denied) { throw 'Wildcard admitted unidentified game or Demo' }
+        }
+        $denied=$false
+        try { Assert-ModBuild $pkg $script:Catalog.demo_hash $target } catch { $denied=$true }
+        if (!$denied) { throw 'Runtime hint overrode known Demo hash' }
+        $releases[2].body='<!-- defilade:versions sample--1.0.0 5246700 >=0.1.9 <0.2.0 -->'
+        $current=@(Select-ReleaseRows $script:Catalog.repository @($releases[2]) '' -History)[0]
+        if ($current.game_versions -cne '>=0.1.9 <0.2.0' -or $current.game_app_id -ne 5246700) { throw 'Lost version range' }
+        Assert-ModBuild $current $unknown $target -ReleaseRow
+        'PASS version list, inclusive and exclusive ranges, wildcard, edition isolation, live builds and legacy packages'
         'PASS dual Steam libraries, multi-build manifests, unknown build rejection and version history'
     } finally {
         Remove-WorkFolder (Join-Path ([IO.Path]::GetTempPath()) 'DefiladeBuildTests') $game

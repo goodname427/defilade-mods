@@ -29,8 +29,12 @@ function Search($Task) {
 function Apply-Selection($Task) {
     $before = @{}
     foreach ($record in Get-DefiladeMods $game) { $before[$record.id] = $record }
+    $runtime = $null
+    if ($GamePid -and $Task.game_app_id -in 5246700,5592220) {
+        $runtime = @{game_version=$Task.game_version; game_app_id=$Task.game_app_id}
+    }
     if ($Task.action -in 'archive','release') {
-        $results = @(Install-DefiladeBatch $game $Task.assets $Task.paths $GamePid "$Reply.progress.json")
+        $results = @(Install-DefiladeBatch $game $Task.assets $Task.paths $GamePid "$Reply.progress.json" -Runtime $runtime)
     } else {
         # Enabling visits prerequisites first when both are selected.
         $remaining = [Collections.Generic.List[string]]::new()
@@ -46,7 +50,7 @@ function Apply-Selection($Task) {
             [void]$remaining.Remove($id)
             try {
                 switch ($Task.action) {
-                    'enable' { Set-DefiladeModEnabled $game $id $true $GamePid }
+                    'enable' { Set-DefiladeModEnabled $game $id $true $GamePid -Runtime $runtime }
                     'disable' { Set-DefiladeModEnabled $game $id $false $GamePid }
                     'remove' { [void](Remove-DefiladeMod $game $id $GamePid) }
                 }

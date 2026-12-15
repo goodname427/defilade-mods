@@ -51,7 +51,7 @@ def json_bytes(value):
 
 
 def description_bytes(manifest):
-    description = {key: manifest[key] for key in ("schema", "id", "version", "title", "maintainer", "game_edition", "game_version", "steam_build_id")}
+    description = {key: manifest[key] for key in ("schema", "id", "version", "title", "maintainer", "game_edition", "game_app_id", "game_versions", "game_version", "steam_build_id")}
     description.update(
         builds=[manifest["game_sha256"], *manifest.get("additional_game_sha256", [])],
         authors=manifest.get("credits", []),
@@ -171,12 +171,37 @@ def release_files(reference, cache, *, payload_prefix="", local_paths=()):
     return contents
 
 
+def game_version_matcher(rule):
+    def number(v):
+        if not re.fullmatch(r"(?:0|[1-9][0-9]{0,5})(?:\.(?:0|[1-9][0-9]{0,5})){2}", v):
+            raise ValueError(f"Invalid game version: {v}")
+        return tuple(map(int, v.split(".")))
+
+    if not isinstance(rule, str) or len(rule) > 256:
+        raise ValueError("Missing or invalid game_versions")
+    if rule == "*":
+        return lambda version: bool(number(version))
+    if rule.startswith(">="):
+        bounds = re.fullmatch(r">=(\S+) (<=?)(\S+)", rule)
+        if bounds:
+            low, high = number(bounds[1]), number(bounds[3])
+            inclusive = bounds[2] == "<="
+            if low < high or (low == high and inclusive):
+                return lambda version: low <= number(version) and (number(version) <= high if inclusive else number(version) < high)
+        raise ValueError(f"Invalid game version range: {rule}")
+    values = {number(item) for item in rule.split(" || ")}
+    return lambda version: number(version) in values
+
+
 def validate_game_target(metadata, supported):
     edition = metadata.get("game_edition")
     version = metadata.get("game_version")
     build = metadata.get("steam_build_id")
     if edition != "抢先体验" or not isinstance(version, str) or not VERSION.fullmatch(version) or type(build) is not int or build < 1:
         raise ValueError(f"Invalid game_edition, game_version or steam_build_id for {metadata['id']}")
+    matches = game_version_matcher(metadata.get("game_versions"))
+    if metadata.get("game_app_id") != 5246700 or not matches(version):
+        raise ValueError("Reference build is outside the declared edition or version range")
     if supported.get(metadata.get("game_sha256")) != f"{edition} {version} · {build}":
         raise ValueError(f"Declared game build does not match the PCK fingerprint for {metadata['id']}")
 
@@ -204,16 +229,25 @@ def build_component(out, component, cache):
     if not isinstance(metadata.get("hot_reload", False), bool):
         raise ValueError(f"hot_reload must be true or false for {component.name}")
     supported = json.loads((ROOT / "manager/version.json").read_text(encoding="utf-8"))["builds"]
-    extra = metadata.get("additional_game_sha256", [])
-    if not isinstance(extra, list):
-        raise ValueError(f"Invalid additional_game_sha256 for {component.name}")
-    targets = [metadata.get("game_sha256"), *extra]
-    if any(not isinstance(h, str) or not re.fullmatch(r"[a-f0-9]{64}", h) or h not in supported for h in targets):
-        raise ValueError(f"Missing or unsupported game SHA-256 for {component.name}")
     validate_game_target(metadata, supported)
-    if len(targets) != len(set(targets)):
-        raise ValueError(f"Duplicate game version for {component.name}")
+    matches = game_version_matcher(metadata["game_versions"])
+    # Older managers still need explicit PCKs. Derive these from the same declaration.
+    metadata["additional_game_sha256"] = [
+        sha for sha, name in supported.items()
+        if sha != metadata["game_sha256"] and name.startswith(metadata["game_edition"] + " ") and matches(name.split()[1])
+    ]
     payload = directory_files(component / "mods", {"__pycache__", ".git", "host-data"})
+    # Reuse the menu's matcher without adding files to the legacy manager update protocol.
+    manager = (ROOT / "manager/main.gd").read_text(encoding="utf-8")
+    shared = manager[manager.index("class GameVersions:"):manager.index("# End GameVersions")]
+    guard = (
+        "extends RefCounted\n\n" + shared + "\n"
+        f'const MOD_VERSION := "{version}"\n'
+        f'const GAME_VERSIONS := "{metadata["game_versions"]}"\n\n'
+        "static func supports_current_game() -> bool:\n"
+        f'\treturn GameVersions.app_id() == {metadata["game_app_id"]} and GameVersions.matches(GAME_VERSIONS, GameVersions.current())\n'
+    )
+    payload[f"{component.name}/compatibility.gd"] = guard.encode("utf-8")
     if "shared" in spec or "release_assets" in spec:
         raise ValueError("EA components must contain their own files")
     if not payload:
@@ -310,6 +344,7 @@ def main():
                 if dep not in meta.get("requires", []) or not re.fullmatch(r"\d+\.\d+\.\d+", minimum):
                     raise ValueError(f"Invalid minimum version for {dep}")
                 notes.append(f"<!-- defilade:requires {path.stem} {dep}--{minimum} -->")
+            notes.append(f"<!-- defilade:versions {path.stem} {data['game_app_id']} {data['game_versions']} -->")
             notes.append(f"<!-- defilade:builds {path.stem} {','.join(data['builds'])} -->")
     if notes:
         (args.out / "release-builds.md").write_text("\n".join(notes) + "\n", encoding="utf-8")

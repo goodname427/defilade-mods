@@ -219,9 +219,37 @@ function Get-ModBuilds($Manifest) {
     }
 }
 
-function Assert-ModBuild($Manifest,[string]$Hash) {
+function Test-GameVersions($Rule,$Current) {
+    $v = '(?:0|[1-9][0-9]{0,5})(?:\.(?:0|[1-9][0-9]{0,5})){2}'
+    if ($Rule -isnot [string] -or $Rule.Length -gt 256 -or $Current -isnot [string] -or $Current -cnotmatch "\A$v\z") { return $false }
+    if ($Rule -ceq '*') { return $true }
+    if ($Rule -cmatch "\A>=($v) (<=?)($v)\z") {
+        $low,$op,$high = [version]$Matches[1],$Matches[2],[version]$Matches[3]
+        $actual = [version]$Current
+        return $actual -ge $low -and ($actual -lt $high -or ($op -eq '<=' -and $actual -eq $high))
+    }
+    if ($Rule -cnotmatch "\A$v(?: \|\| $v)*\z") { return $false }
+    return $Current -cin ($Rule -split ' \|\| ')
+}
+
+function Assert-ModBuild($Manifest,[string]$Hash,$Runtime = $null,[switch]$ReleaseRow) {
     if ($Manifest.id -and $Manifest.id -in @($script:Migration.retired_builds.$Hash)) { throw "Retired for this game build: $($Manifest.id)" }
-    if ($Hash -notin @(Get-ModBuilds $Manifest)) { throw "Incompatible or unspecified game build: $($Manifest.id). Check the mod version." }
+    $hasRule = if ($Manifest -is [System.Collections.IDictionary]) { $Manifest.Contains('game_versions') } else { $null -ne $Manifest.PSObject.Properties['game_versions'] }
+    if ($hasRule) {
+        # Known PCKs always win over a caller's runtime hint. New builds use the live game stamp.
+        $known = $script:Catalog.builds.$Hash
+        if ($known) {
+            $app = if ($Hash -eq $script:Catalog.demo_hash) { 5592220 } else { 5246700 }
+            $version = ($known -split ' ')[1]
+        } else {
+            $app = $Runtime.game_app_id
+            $version = $Runtime.game_version
+        }
+        if ($app -in 5246700,5592220 -and "$($Manifest.game_app_id)" -ceq "$app" -and (Test-GameVersions $Manifest.game_versions $version)) { return }
+    } elseif ($ReleaseRow) {
+        if ($Hash -in @($Manifest.builds)) { return }
+    } elseif ($Hash -in @(Get-ModBuilds $Manifest)) { return }
+    throw "Incompatible or unspecified game build: $($Manifest.id). Check the mod version."
 }
 
 function Assert-DependencyVersion($Manifest,$Dependency) {
@@ -448,7 +476,11 @@ function Get-DefiladeMods([string]$GamePath) {
         if ([IO.Directory]::Exists($directory)) {
             $hot = $receipt.hot_reload -eq $true -and @($receipt.folders).Count -eq 1 -and -not @($receipt.requires | Where-Object { $_ }).Count -and
                 $null -ne $receipt.files.PSObject.Properties["$($receipt.id)/main.gd"]
-            [pscustomobject]@{ id=$receipt.id; title=$receipt.title; version=$receipt.version; enabled=(Get-Enabled (Get-ModConfig $directory $receipt.id)); managed=$true; builds=@(Get-ModBuilds $receipt); hot_reload=$hot; startup_only=($receipt.id -eq $script:LocalizationId); requires=@($receipt.requires | Where-Object { $_ }) }
+            $row = [pscustomobject]@{ id=$receipt.id; title=$receipt.title; version=$receipt.version; enabled=(Get-Enabled (Get-ModConfig $directory $receipt.id)); managed=$true; builds=@(Get-ModBuilds $receipt); hot_reload=$hot; startup_only=($receipt.id -eq $script:LocalizationId); requires=@($receipt.requires | Where-Object { $_ }) }
+            if ($receipt.PSObject.Properties['game_versions']) {
+                $row | Add-Member -NotePropertyMembers @{game_versions=$receipt.game_versions; game_app_id=$receipt.game_app_id}
+            }
+            $row
         }
     }
     $localization = Get-ModDirectory $game $script:LocalizationId
@@ -596,7 +628,7 @@ function Copy-ModOptions($Game,$Id,$Config,$Merged,$Existing) {
     [IO.File]::WriteAllText($Config,$text,$script:Utf8)
 }
 
-function Install-ModFolder([string]$GamePath, [string]$Source, $Manifest, [int]$MenuGamePid = 0, [string]$VerifiedHash, [switch]$FromRelease) {
+function Install-ModFolder([string]$GamePath, [string]$Source, $Manifest, [int]$MenuGamePid = 0, [string]$VerifiedHash, [switch]$FromRelease, $Runtime = $null) {
     Use-Game $GamePath {
         param($game,$mods,$state)
         $receipts = @(Read-Receipts $game)
@@ -606,11 +638,11 @@ function Install-ModFolder([string]$GamePath, [string]$Source, $Manifest, [int]$
             if ($reason) { return @{ skipped=$reason } }
         }
         $gameHash = if ($VerifiedHash) { $VerifiedHash } else { Get-GameBuild $game }
-        Assert-ModBuild $Manifest $gameHash
+        Assert-ModBuild $Manifest $gameHash $Runtime
         foreach ($id in $Manifest.requires) {
             $dependency = $receipts | Where-Object id -eq $id | Select-Object -First 1
             if (-not $dependency) { throw "Install dependency first: $id" }
-            Assert-ModBuild $dependency $gameHash
+            Assert-ModBuild $dependency $gameHash $Runtime
             Assert-DependencyVersion $Manifest $dependency
             if (-not [IO.Directory]::Exists((Get-ModDirectory $game $id))) { throw "Install dependency first: $id" }
         }
@@ -675,7 +707,7 @@ function Install-ModFolder([string]$GamePath, [string]$Source, $Manifest, [int]$
     } $MenuGamePid
 }
 
-function Set-DefiladeModEnabled([string]$GamePath,[string]$Id,[bool]$Enabled,[int]$MenuGamePid = 0) {
+function Set-DefiladeModEnabled([string]$GamePath,[string]$Id,[bool]$Enabled,[int]$MenuGamePid = 0,$Runtime = $null) {
     Validate-Id $Id
     Use-Game $GamePath {
         param($game,$mods,$state)
@@ -684,10 +716,10 @@ function Set-DefiladeModEnabled([string]$GamePath,[string]$Id,[bool]$Enabled,[in
         if ($Enabled) {
             if (-not $receipt) { throw "Unknown compatibility: $Id. Import a versioned mod ZIP first." }
             $gameHash = Get-GameBuild $game
-            Assert-ModBuild $receipt $gameHash
+            Assert-ModBuild $receipt $gameHash $Runtime
             foreach ($requirement in $receipt.requires) {
                 $dep = Read-Receipts $game | Where-Object id -eq $requirement | Select-Object -First 1
-                Assert-ModBuild $dep $gameHash
+                Assert-ModBuild $dep $gameHash $Runtime
                 Assert-DependencyVersion $receipt $dep
                 $dependency = Get-ModDirectory $game $requirement
                 if (-not [IO.Directory]::Exists($dependency) -or -not (Get-Enabled (Get-ModConfig $dependency $requirement))) { throw "Enable dependency first: $requirement" }
@@ -1037,6 +1069,14 @@ function Select-ReleaseRows($Repository,$Releases,$Query,[switch]$History) {
                     $minimum[$directive.Groups[1].Value] = $directive.Groups[2].Value
                 }
                 $items[$key] = [pscustomobject]@{ id=$id; version=$version; builds=$hashes; minimum_versions=$minimum; title=$title; description=$description; release=$release.name; tag=[string]$release.tag_name; asset_id=[long]$asset.id; size=[long]$asset.size; digest=$asset.digest.Substring(7); repository=$Repository; info_asset=$info.id; info_digest=$(if ($info) { $info.digest.Substring(7) }) }
+                $rules = [regex]::Matches("$($release.body)", '<!--\s*defilade:versions\s+' + [regex]::Escape("$id--$version") + '\s+([^\r\n]*?)\s*-->')
+                if ($rules.Count) {
+                    $compat = @{game_app_id=0; game_versions=''}
+                    if ($rules.Count -eq 1 -and $rules[0].Groups[1].Value -cmatch '\A(5246700|5592220) (.{1,256})\z') {
+                        $compat = @{game_app_id=[int]$Matches[1];game_versions=$Matches[2]}
+                    }
+                    $items[$key] | Add-Member -NotePropertyMembers $compat
+                }
             }
         }
     }
@@ -1199,7 +1239,7 @@ function Assert-ReleaseSelection($Asset) {
     [void][version]$Asset.version
 }
 
-function Install-DefiladeBatch([string]$GamePath, $Assets, $Archives, [int]$MenuGamePid, [string]$ProgressPath) {
+function Install-DefiladeBatch([string]$GamePath, $Assets, $Archives, [int]$MenuGamePid, [string]$ProgressPath, $Runtime = $null) {
     $game = Get-DefiladePath $GamePath
     $receipts = @{}
     $ids = @{}
@@ -1255,8 +1295,13 @@ function Install-DefiladeBatch([string]$GamePath, $Assets, $Archives, [int]$Menu
                 $ids[$manifest.id] = $true
             }
             if (-not $gameHash) { $gameHash = Get-GameBuild $game }
-            if ($fromRelease -and $gameHash -notin @($entry.builds)) { throw "Missing or incompatible release build: $($manifest.id)" }
-            Assert-ModBuild $manifest $gameHash
+            if ($fromRelease) {
+                Assert-ModBuild $entry $gameHash $Runtime -ReleaseRow
+                if ($entry.game_versions -and ($manifest.game_versions -cne $entry.game_versions -or $manifest.game_app_id -ne $entry.game_app_id)) {
+                    throw "Release compatibility differs from the downloaded manifest: $($entry.id)"
+                }
+            }
+            Assert-ModBuild $manifest $gameHash $Runtime
             $remaining.Add(@{ source=$source; manifest=$manifest; fromRelease=($fromRelease -and $entry.explicit_version -ne $true) })
         }
 
@@ -1307,7 +1352,7 @@ function Install-DefiladeBatch([string]$GamePath, $Assets, $Archives, [int]$Menu
                 if ($ProgressPath) {
                     Write-TransferProgress @{ path=$ProgressPath; index=$index; count=$ordered.Count; title=$package.manifest.title } 'installing'
                 }
-                $installed = Install-ModFolder $game $package.source $package.manifest $MenuGamePid -VerifiedHash $gameHash -FromRelease:$package.fromRelease
+                $installed = Install-ModFolder $game $package.source $package.manifest $MenuGamePid -VerifiedHash $gameHash -FromRelease:$package.fromRelease -Runtime $Runtime
                 if ($installed.skipped) { @{ id=$id; ok=$true; skipped=$installed.skipped } }
                 else { @{ id=$id; ok=$true } }
             } catch { @{ id=$id; ok=$false; error=$_.Exception.Message } }

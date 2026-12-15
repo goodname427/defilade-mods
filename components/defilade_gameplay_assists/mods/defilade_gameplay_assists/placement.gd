@@ -83,7 +83,7 @@ func _battle() -> Node:
 func _is_guarded_building(command: Node) -> bool:
 	if not bool(command.get("build_mode")) or bool(command.get("spectating")) or bool(command.get("_erasing")):
 		return false
-	if not bool(command.call(&"area_tool")):
+	if not command.has_method(&"area_tool") or not bool(command.call(&"area_tool")):
 		return false
 	var tool_id: int = int(command.get("tool"))
 	if tool_id in _guarded_tools:

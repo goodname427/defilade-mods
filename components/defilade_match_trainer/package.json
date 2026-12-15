@@ -1,17 +1,19 @@
 {
   "metadata": {
     "id": "defilade_match_trainer",
-    "version": "1.2.1",
+    "version": "1.2.2",
     "title": "对局修改器",
+    "game_edition": "抢先体验",
+    "game_app_id": 5246700,
+    "game_versions": "0.1.238 || 0.1.239",
+    "game_version": "0.1.239",
+    "steam_build_id": 27417096,
+    "game_sha256": "715d46b6dae6ab18f26589eedf69af5a17c68b9b952bcd7109ee54ce87bfa7a6",
     "maintainer": "goodname427",
     "credits": [
       "goodname427"
     ],
     "distribution": "github",
-    "game_edition": "抢先体验",
-    "game_version": "0.1.239",
-    "steam_build_id": 27417096,
-    "game_sha256": "715d46b6dae6ab18f26589eedf69af5a17c68b9b952bcd7109ee54ce87bfa7a6",
     "requires": [],
     "description": "单人和原版双人直连 RTS 对局中，点左上角「修改器」调整补给、人力和票数。联机需双方同意，由房主为双方发放。"
   }

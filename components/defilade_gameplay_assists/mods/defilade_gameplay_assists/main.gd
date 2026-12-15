@@ -1,8 +1,7 @@
 extends Node
 
 func _ready() -> void:
-	var build: Dictionary = load("res://scripts/core/build_stamp.gd").get_script_constant_map()
-	if build.get("VERSION") != "0.1.239" or build.get("STAMP") != "15 Dec 16:20":
+	if not preload("compatibility.gd").supports_current_game():
 		return
 	var config := ConfigFile.new()
 	config.load(get_script().resource_path.get_base_dir().path_join("mod.cfg"))
@@ -12,8 +11,9 @@ func _ready() -> void:
 		var placement := preload("placement.gd").new()
 		add_child(placement)
 		var warning := placement.get("_warn_label") as Label
-		if warning:
-			warning.add_theme_font_override("font", load("res://scripts/ui/console_look.gd").call("inter", 600))
+		var look := load("res://scripts/ui/console_look.gd") as Script
+		if warning and look and look.has_method("inter"):
+			warning.add_theme_font_override("font", look.call("inter", 600))
 		placement.tree_exiting.connect(func():
 			var mesh := placement.get("_mesh_node") as Node
 			if is_instance_valid(mesh):
