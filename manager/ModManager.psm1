@@ -668,59 +668,143 @@ function Get-GitHubHeaders([string]$Repository) {
     }
 }
 
-function Search-DefiladeReleases([string]$Repository,[string]$Query) {
+# The menu starts a new PowerShell process per operation. Share only the reset time.
+function Get-ApiPausePath {
+    Join-Path (Get-ManagerHome) 'github-rate-reset.txt'
+}
+
+function Test-ApiPaused {
+    try {
+        $path = Get-ApiPausePath
+        if ([IO.File]::Exists($path)) {
+            $remaining = [long](Get-Text $path) - [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
+            return ($remaining -gt 0 -and $remaining -le 3700)
+        }
+    } catch { }
+    return $false
+}
+
+function Set-ApiPause($Response) {
+    try {
+        $now = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
+        $until = $now + 60
+        if ($Response.Headers['X-RateLimit-Remaining'] -eq '0') {
+            $reset = [long]$Response.Headers['X-RateLimit-Reset']
+            if ($reset -gt $now) { $until = [Math]::Min($now + 3700L, $reset + 2L) }
+        } elseif ($Response.Headers['Retry-After'] -match '^\d+$') {
+            $until = $now + [Math]::Min(3600L, [long]$Response.Headers['Retry-After'])
+        }
+        $root = Get-ManagerHome
+        Assert-SafeDirectory $root
+        [void][IO.Directory]::CreateDirectory($root)
+        Write-Json (Get-ApiPausePath) $until
+    } catch { } # An unwritable cache must not prevent a catalog refresh.
+}
+
+function Get-ReleasePages([string]$Repository) {
     $headers = Get-GitHubHeaders $Repository
-    $items = @{}
-    $visibility = @{}
     $page = 1
     do {
         try {
-            $response = Invoke-WebRequest -UseBasicParsing -Uri "https://api.github.com/repos/$Repository/releases?per_page=100&page=$page" -Headers $headers -TimeoutSec 35
+            $response = Invoke-WebRequest -UseBasicParsing -Uri "https://api.github.com/repos/$Repository/releases?per_page=100&page=$page" -Headers $headers -TimeoutSec 12
         } catch {
-            $status = $_.Exception.Response.StatusCode
-            if ($status -eq 404 -or $status -eq 'NotFound') { throw "Public GitHub repository unavailable: $Repository. Check the repository name and visibility." }
+            $status = [int]$_.Exception.Response.StatusCode
+            if ($status -eq 404) { throw "Public GitHub repository unavailable: $Repository. Check the repository name and visibility." }
+            if ($status -in 403,429) { Set-ApiPause $_.Exception.Response }
             throw
         }
-        $releases = $response.Content | ConvertFrom-Json
-        foreach ($release in $releases) {
-            if ($release.draft -or $release.prerelease) { continue }
-            # Stable release notes can retire an ID across every page, without deleting assets.
-            foreach ($directive in [regex]::Matches([string]$release.body,'<!--\s*defilade:(unlist|relist)\s+([a-z][a-z0-9_]{1,47})\s*-->')) {
-                $target = $directive.Groups[2].Value
-                if ($target -eq $script:ManagerId) { continue }
-                $published = [DateTimeOffset]::Parse([string]$release.published_at).UtcTicks
-                if (-not $visibility[$target] -or $published -ge $visibility[$target].at) {
-                    $visibility[$target] = @{ at=$published; hidden=($directive.Groups[1].Value -eq 'unlist') }
-                }
-            }
-            $descriptions = @{}
-            foreach ($asset in $release.assets) {
-                if ($asset.name -cmatch '^[a-z][a-z0-9_]{1,47}--\d+\.\d+\.\d+\.json$' -and
-                    $asset.state -eq 'uploaded' -and $asset.digest -match '^sha256:[a-f0-9]{64}$' -and $asset.size -le 64KB) {
-                    $descriptions[[IO.Path]::GetFileNameWithoutExtension($asset.name)] = $asset
-                }
-            }
-            foreach ($asset in $release.assets) {
-                if ($asset.name -cnotmatch '^([a-z][a-z0-9_]{1,47})--(\d+\.\d+\.\d+)\.zip$') { continue }
-                $id = $matches[1]; $version = $matches[2]
-                if ($asset.digest -notmatch '^sha256:[a-f0-9]{64}$' -or $asset.state -ne 'uploaded') { continue }
-                if ($Query -and "$id $($release.name)".IndexOf($Query,[StringComparison]::OrdinalIgnoreCase) -lt 0) { continue }
-                $info = $descriptions["$id--$version"]
-                if (-not $items.ContainsKey($id) -or [version]$items[$id].version -lt [version]$version -or
-                    ($items[$id].version -eq $version -and $info -and -not $items[$id].info_asset)) {
-                    $label = ([string]$asset.label) -split ' \| ', 2
-                    $title = if ($label[0].Trim()) { $label[0].Trim() } else { $id }
-                    $description = if ($label.Count -gt 1) { $label[1].Trim() } else { '' }
-                    $items[$id] = [pscustomobject]@{ id=$id; version=$version; title=$title; description=$description; release=$release.name; asset_id=[long]$asset.id; size=[long]$asset.size; digest=$asset.digest.Substring(7); repository=$Repository; info_asset=$info.id; info_digest=$(if ($info) { $info.digest.Substring(7) }) }
-                }
-            }
-        }
+        $response.Content | ConvertFrom-Json | ForEach-Object { $_ }
         $page++
     } while (($response.Headers['Link'] -join ',') -match 'rel="next"')
+}
+
+function Select-ReleaseRows($Repository,$Releases,$Query) {
+    $items = @{}
+    $visibility = @{}
+    foreach ($release in $releases) {
+        if ($release.draft -or $release.prerelease) { continue }
+        # Stable release notes can retire an ID across every page, without deleting assets.
+        foreach ($directive in [regex]::Matches([string]$release.body,'<!--\s*defilade:(unlist|relist)\s+([a-z][a-z0-9_]{1,47})\s*-->')) {
+            $target = $directive.Groups[2].Value
+            if ($target -eq $script:ManagerId) { continue }
+            $published = [DateTimeOffset]::Parse([string]$release.published_at).UtcTicks
+            if (-not $visibility[$target] -or $published -ge $visibility[$target].at) {
+                $visibility[$target] = @{ at=$published; hidden=($directive.Groups[1].Value -eq 'unlist') }
+            }
+        }
+        $descriptions = @{}
+        foreach ($asset in $release.assets) {
+            if ($asset.name -cmatch '^[a-z][a-z0-9_]{1,47}--\d+\.\d+\.\d+\.json$' -and
+                $asset.state -eq 'uploaded' -and $asset.digest -match '^sha256:[a-f0-9]{64}$' -and $asset.size -le 64KB) {
+                $descriptions[[IO.Path]::GetFileNameWithoutExtension($asset.name)] = $asset
+            }
+        }
+        foreach ($asset in $release.assets) {
+            if ($asset.name -cnotmatch '^([a-z][a-z0-9_]{1,47})--(\d+\.\d+\.\d+)\.zip$') { continue }
+            $id = $matches[1]; $version = $matches[2]
+            if ($asset.digest -notmatch '^sha256:[a-f0-9]{64}$' -or $asset.state -ne 'uploaded') { continue }
+            if ($Query -and "$id $($release.name)".IndexOf($Query,[StringComparison]::OrdinalIgnoreCase) -lt 0) { continue }
+            $info = $descriptions["$id--$version"]
+            if (-not $items.ContainsKey($id) -or [version]$items[$id].version -lt [version]$version -or
+                ($items[$id].version -eq $version -and $info -and -not $items[$id].info_asset)) {
+                $label = ([string]$asset.label) -split ' \| ', 2
+                $title = if ($label[0].Trim()) { $label[0].Trim() } else { $id }
+                $description = if ($label.Count -gt 1) { $label[1].Trim() } else { '' }
+                $items[$id] = [pscustomobject]@{ id=$id; version=$version; title=$title; description=$description; release=$release.name; tag=[string]$release.tag_name; asset_id=[long]$asset.id; size=[long]$asset.size; digest=$asset.digest.Substring(7); repository=$Repository; info_asset=$info.id; info_digest=$(if ($info) { $info.digest.Substring(7) }) }
+            }
+        }
+    }
     if ($Repository -eq $script:Catalog.repository) {
         foreach ($id in $script:Catalog.merged.PSObject.Properties.Name) { $items.Remove($id) }
     }
     $items.Values | Where-Object { -not $visibility[$_.id].hidden } | Sort-Object id
+}
+
+function Get-PublicCatalog($Repository,$Query) {
+    # Only the official repository publishes this snapshot. Never switch repositories on error.
+    $uri = "https://raw.githubusercontent.com/$Repository/master/release-catalog.json"
+    $response = Invoke-WebRequest -Uri $uri -UseBasicParsing -TimeoutSec 12 -Headers @{'User-Agent'='Defilade-Mod-Manager'}
+    $raw = if ($response.Content -is [byte[]]) { $script:Utf8.GetString($response.Content) } else { $response.Content }
+    $catalog = $raw | ConvertFrom-Json
+    if ($catalog.schema -ne 1 -or $catalog.repository -ne $Repository -or -not $catalog.rows) { throw 'Invalid backup catalog.' }
+    $seen = @{}
+    foreach ($row in $catalog.rows) {
+        Assert-ReleaseSelection $row
+        if ($row.repository -ne $Repository -or $seen[$row.id] -or -not (Get-ReleaseLink $row 'zip')) { throw 'Invalid backup entry.' }
+        $seen[$row.id] = $true
+        if ($script:Catalog.merged.PSObject.Properties[$row.id]) { continue }
+        if ($Query -and "$($row.id) $($row.release)".IndexOf($Query,[StringComparison]::OrdinalIgnoreCase) -lt 0) { continue }
+        $row | Add-Member -NotePropertyName snapshot -NotePropertyValue $true -PassThru
+    }
+    if (-not $seen[$script:ManagerId]) { throw 'Missing manager in backup catalog.' }
+}
+
+function Search-DefiladeReleases([string]$Repository,[string]$Query) {
+    $null = Get-GitHubHeaders $Repository
+    $official = $Repository -eq $script:Catalog.repository
+    if (-not $official -or -not (Test-ApiPaused)) {
+        try {
+            # Buffer every page before emitting results. Never mix a partial API result with the snapshot.
+            $pages = @(Get-ReleasePages $Repository)
+            $rows = @(Select-ReleaseRows $Repository $pages $Query)
+            return $rows
+        } catch {
+            if (-not $official -or $_.Exception.Message -like 'Public GitHub repository unavailable:*') { throw }
+        }
+    }
+    try {
+        $backup = @(Get-PublicCatalog $script:Catalog.repository $Query)
+        return $backup
+    } catch {
+        throw "GitHub API and backup catalog unavailable. Retry later. $($_.Exception.Message)"
+    }
+}
+
+function Get-ReleaseLink($Asset,[string]$Extension) {
+    if (-not $Asset.tag -or $Asset.tag -cnotmatch '^[a-zA-Z0-9_-][a-zA-Z0-9_.+-]{0,127}$') { return }
+    $null = Get-GitHubHeaders $Asset.repository
+    Assert-ReleaseSelection $Asset
+    "https://github.com/$($Asset.repository)/releases/download/$($Asset.tag)/$($Asset.id)--$($Asset.version).$Extension"
 }
 
 function Write-TransferProgress($Progress,[string]$Phase,[long]$Received = 0,[long]$Total = 0,[int]$Attempt = 1) {
@@ -734,12 +818,15 @@ function Write-TransferProgress($Progress,[string]$Phase,[long]$Received = 0,[lo
     catch [UnauthorizedAccessException] { }
 }
 
-function Save-GitHubAsset([string]$Repository,[long]$AssetId,[string]$Digest,[string]$Path,[int]$Timeout = 180,$Progress = $null) {
+function Save-GitHubAsset([string]$Repository,[long]$AssetId,[string]$Digest,[string]$Path,[int]$Timeout = 180,$Progress = $null,$Asset = $null,[switch]$Info) {
     if ($AssetId -le 0 -or $Digest -cnotmatch '^[a-f0-9]{64}$') { throw 'Invalid GitHub asset selection.' }
     Write-TransferProgress $Progress 'connecting'
     $headers = Get-GitHubHeaders $Repository
     $buffer = [byte[]]::new(64KB)
-    $uri = "https://api.github.com/repos/$Repository/releases/assets/$AssetId"
+    $api = "https://api.github.com/repos/$Repository/releases/assets/$AssetId"
+    $extension = if ($Info) { 'json' } else { 'zip' }
+    $direct = Get-ReleaseLink $Asset $extension
+    $paused = Test-ApiPaused
     for ($attempt = 1; $attempt -le 3; $attempt++) {
         Write-TransferProgress $Progress 'connecting' 0 $Progress.size $attempt
         $response = $null
@@ -747,10 +834,12 @@ function Save-GitHubAsset([string]$Repository,[long]$AssetId,[string]$Digest,[st
         $outputStream = $null
         $clock = [Diagnostics.Stopwatch]::StartNew()
         try {
+            $useApi = -not $direct -or ($attempt -eq 2 -and -not $paused)
+            $uri = if ($useApi) { $api } else { $direct }
             $request = [Net.HttpWebRequest][Net.WebRequest]::Create($uri)
             $request.Accept = 'application/octet-stream'
             $request.UserAgent = $headers['User-Agent']
-            $request.Headers['X-GitHub-Api-Version'] = $headers['X-GitHub-Api-Version']
+            if ($useApi) { $request.Headers['X-GitHub-Api-Version'] = $headers['X-GitHub-Api-Version'] }
             $request.Timeout = [Math]::Min($Timeout, 30) * 1000
             $request.ReadWriteTimeout = [Math]::Min($Timeout, 20) * 1000
             $response = $request.GetResponse()
@@ -777,9 +866,16 @@ function Save-GitHubAsset([string]$Repository,[long]$AssetId,[string]$Digest,[st
             if ($cause -is [Management.Automation.MethodInvocationException]) { $cause = $cause.InnerException }
             $status = if ($cause -is [Net.WebException] -and $cause.Response) {
                 $errorResponse = $cause.Response
-                try { $errorResponse.StatusCode } finally { $errorResponse.Dispose() }
+                try {
+                    if ($useApi -and [int]$errorResponse.StatusCode -in 403,429) {
+                        Set-ApiPause $errorResponse
+                        $paused = $true
+                    }
+                    $errorResponse.StatusCode
+                } finally { $errorResponse.Dispose() }
             }
-            if ($attempt -eq 3 -or ($status -and [int]$status -lt 500)) { throw }
+            $alternate = $direct -and ($useApi -or ($attempt -eq 1 -and -not $paused))
+            if ($attempt -eq 3 -or ($status -and [int]$status -lt 500 -and -not $alternate)) { throw }
             Write-TransferProgress $Progress 'retrying' 0 $Progress.size ($attempt + 1)
             Start-Sleep -Seconds 1
         } finally {
@@ -795,7 +891,7 @@ function Save-GitHubAsset([string]$Repository,[long]$AssetId,[string]$Digest,[st
 function Get-DefiladeReleaseInfo($Asset) {
     $path = [IO.Path]::GetTempFileName()
     try {
-        Save-GitHubAsset $Asset.repository $Asset.info_asset $Asset.info_digest $path 10
+        Save-GitHubAsset $Asset.repository $Asset.info_asset $Asset.info_digest $path 10 -Asset $Asset -Info
         if ((Get-Item -LiteralPath $path).Length -gt 64KB) { throw 'Description exceeds 64 KiB.' }
         $metadata = Get-Text $path | ConvertFrom-Json
         if ($metadata.schema -ne 1 -or $metadata.id -cne $Asset.id -or $metadata.version -cne $Asset.version) { throw 'Description identity does not match the package.' }
@@ -852,7 +948,7 @@ function Install-DefiladeBatch([string]$GamePath, $Assets, $Archives, [int]$Menu
                 $archive = "$source.zip"
                 $title = if ($entry.title) { $entry.title } else { $entry.id }
                 if ($ProgressPath) { $progress = @{ path=$ProgressPath; index=$index; count=$entries.Count; title=$title; size=$entry.size } }
-                Save-GitHubAsset $entry.repository $entry.asset_id $entry.digest $archive -Progress $progress
+                Save-GitHubAsset $entry.repository $entry.asset_id $entry.digest $archive -Progress $progress -Asset $entry
             }
             Write-TransferProgress $progress 'unpacking'
             Expand-VerifiedZip $archive $source
@@ -946,7 +1042,7 @@ function Install-DefiladeRelease($Asset,[string]$GamePath,[switch]$DownloadOnly,
     $stage = New-WorkFolder $root
     try {
         $archive = Join-Path $stage 'asset.zip'
-        Save-GitHubAsset $Asset.repository $Asset.asset_id $Asset.digest $archive -Progress $Progress
+        Save-GitHubAsset $Asset.repository $Asset.asset_id $Asset.digest $archive -Progress $Progress -Asset $Asset
         if ($DownloadOnly) {
             Write-TransferProgress $Progress 'saving'
             $path = Join-Path (Get-ManagerHome) 'downloads'

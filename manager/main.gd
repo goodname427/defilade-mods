@@ -26,6 +26,10 @@ var _catalog: Array[Dictionary] = []
 var _catalog_repository := ""
 var _catalog_pending := false
 var _catalog_synced := false
+var _startup_rows: Array = []
+var _startup_time := -1
+var _waiting_for_version := false
+var _snapshot := false
 var _installed := {}
 var _local_loaded := false
 var _picker: FileDialog
@@ -219,7 +223,7 @@ func _open() -> void:
 	_panel.show()
 	if _manager_written_version.is_empty():
 		_refresh_local()
-		_refresh_catalog()
+		_refresh_catalog(true)
 
 
 func _close() -> void:
@@ -310,7 +314,7 @@ func _manager_update_pressed() -> void:
 func _check_manager_version(manual := false) -> void:
 	if _version_pending or not _manager_written_version.is_empty():
 		return
-	_version_pending = _request("version", {"action": "search", "query": "defilade_manager"}, "manual" if manual else "")
+	_version_pending = _request("version", {"action": "search"}, "manual" if manual else "")
 	_update_manager_button()
 
 
@@ -330,7 +334,7 @@ func _refresh_local() -> void:
 	_request("local", {"action": "list"})
 
 
-func _refresh_catalog() -> void:
+func _refresh_catalog(reuse_startup := false) -> void:
 	if _catalog_pending or not _manager_written_version.is_empty():
 		return
 	var repository := _repo.text.strip_edges()
@@ -349,6 +353,17 @@ func _refresh_catalog() -> void:
 			for row: Variant in saved.rows:
 				if row is Dictionary and row.has("id") and row.has("version"):
 					_catalog.append(row)
+	# The version check already reads every release. Share it when opening the default list.
+	if reuse_startup and repository.to_lower() == str(_config.repository).to_lower():
+		if _version_pending:
+			_waiting_for_version = true
+			_catalog_pending = true
+			_repo.editable = false
+			_render_catalog()
+			return
+		if _startup_time >= 0 and Time.get_ticks_msec() - _startup_time < 120000:
+			_complete("remote", {"ok": true, "data": _startup_rows})
+			return
 	_catalog_pending = _request("remote", {"action": "search", "repository": repository})
 	_repo.editable = not _catalog_pending
 	_render_catalog()
@@ -422,6 +437,8 @@ func _render_catalog() -> void:
 		if selected_ids.has(id):
 			_remote.select(index, false)
 	var sync := "同步中…" if _catalog_pending else "已同步"
+	if _catalog_synced and _snapshot and not _catalog_pending:
+		sync = "备用目录"
 	if not _catalog_pending and not _catalog_synced:
 		sync = "尚未同步" if _catalog.is_empty() else "上次同步的目录"
 	_show_unlisted.text = "本机已下架 (%d)" % hidden
@@ -677,7 +694,12 @@ func _complete(kind: String, response: Dictionary, context := "") -> void:
 		_update_catalog_details()
 	if kind == "version":
 		_version_pending = false
+		if _waiting_for_version:
+			_waiting_for_version = false
+			_complete("remote", response)
 		if response.ok:
+			_startup_rows = response.data
+			_startup_time = Time.get_ticks_msec()
 			_manager_available_version = ""
 			for row: Dictionary in response.data:
 				if row.id == "defilade_manager" and _newer(row.version, _config.version):
@@ -687,10 +709,10 @@ func _complete(kind: String, response: Dictionary, context := "") -> void:
 			if not _manager_available_version.is_empty():
 				_update.text += " · 可更新至 %s" % _manager_available_version
 			elif context == "manual":
-				_status.text = "管理器已是最新版。"
+				_status.text = "备用目录中没有更新版本。" if not response.data.is_empty() and response.data[0].get("snapshot", false) else "管理器已是最新版。"
 			_refresh_entry()
 		elif context == "manual":
-			_status.text = "检查管理器更新失败：%s" % str(response.error).left(230)
+			_status.text = "暂时无法检查管理器更新，请稍后重试。" if str(response.error).contains("backup catalog unavailable") else "检查管理器更新失败：%s" % str(response.error).left(230)
 		_update_manager_button()
 		return
 	if kind == "info":
@@ -703,7 +725,11 @@ func _complete(kind: String, response: Dictionary, context := "") -> void:
 		return
 	if not response.ok:
 		if kind == "remote":
+			_catalog_synced = false
 			_finish_catalog_refresh()
+			if str(response.error).contains("backup catalog unavailable"):
+				_status.text = "GitHub 暂时无法连接，正在使用上次的目录。" if not _catalog.is_empty() else "暂时无法获取 GitHub 目录，请稍后刷新。"
+				return
 		_status.text = String(response.error).left(300)
 		return
 	var data: Variant = response.data
@@ -728,6 +754,10 @@ func _complete(kind: String, response: Dictionary, context := "") -> void:
 			_update_local_buttons()
 			_render_catalog()
 		"remote":
+			if _catalog_repository.to_lower() == str(_config.repository).to_lower():
+				_startup_rows = data
+				_startup_time = Time.get_ticks_msec()
+			_snapshot = not data.is_empty() and data[0].get("snapshot", false)
 			_catalog.clear()
 			_info_failed.clear()
 			for row: Dictionary in data:
