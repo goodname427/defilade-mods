@@ -16,6 +16,9 @@ var _version_pending := false
 var _search: LineEdit
 var _repo: LineEdit
 var _catalog_count: Label
+var _unlisted := {}
+var _show_unlisted: CheckButton
+var _toggle_listing: Button
 var _details: RichTextLabel
 var _remote_buttons: Array[Button] = []
 var _local_buttons: Array[Button] = []
@@ -120,6 +123,10 @@ func _build_ui() -> void:
 	_search.text_changed.connect(func(_value: String): _render_catalog())
 	criteria.add_child(_search)
 	_button(criteria, "刷新目录", _refresh_catalog)
+	_show_unlisted = CheckButton.new()
+	_show_unlisted.text = "本机已下架"
+	_show_unlisted.toggled.connect(func(_on: bool): _render_catalog())
+	criteria.add_child(_show_unlisted)
 	_catalog_count = Label.new()
 	remote.add_child(_catalog_count)
 	_remote = ItemList.new()
@@ -134,6 +141,8 @@ func _build_ui() -> void:
 	var remote_actions := HFlowContainer.new()
 	remote.add_child(remote_actions)
 	_button(remote_actions, "全选结果", _select_all.bind(_remote))
+	_toggle_listing = _button(remote_actions, "本机下架", _change_listing)
+	_toggle_listing.tooltip_text = "只改变本机目录。可在「本机已下架」中恢复，已安装的模组保持原状。"
 	_remote_buttons.append(_button(remote_actions, "仅下载", _remote_action.bind(true)))
 	_remote_buttons.append(_button(remote_actions, "安装或更新模组", _remote_action.bind(false)))
 	var local := VBoxContainer.new()
@@ -329,6 +338,12 @@ func _refresh_catalog() -> void:
 		_catalog_repository = repository
 		_catalog.clear()
 		_catalog_synced = false
+		_show_unlisted.set_pressed_no_signal(false)
+		_unlisted.clear()
+		if FileAccess.file_exists(_listing_path()):
+			var hidden: Variant = JSON.parse_string(FileAccess.get_file_as_string(_listing_path()))
+			if hidden is Dictionary:
+				_unlisted = hidden
 		var saved: Variant = JSON.parse_string(FileAccess.get_file_as_string(_catalog_cache_path())) if FileAccess.file_exists(_catalog_cache_path()) else null
 		if saved is Dictionary and saved.get("rows") is Array:
 			for row: Variant in saved.rows:
@@ -343,6 +358,31 @@ func _catalog_cache_path() -> String:
 	return "user://defilade_catalog_%s.json" % _catalog_repository.to_lower().sha256_text()
 
 
+func _listing_path() -> String:
+	return "user://defilade_unlisted_%s.json" % _catalog_repository.to_lower().sha256_text()
+
+
+func _change_listing() -> void:
+	if _busy or _catalog_repository.is_empty() or _catalog_pending:
+		return
+	var updated := _unlisted.duplicate()
+	var restore := _show_unlisted.button_pressed
+	var selected := _selected_ids(_remote)
+	if selected.is_empty():
+		return
+	for id in selected:
+		if restore:
+			updated.erase(id)
+		else:
+			updated[id] = true
+	if not _write_json(_listing_path(), updated):
+		_status.text = "保存本机目录设置失败。"
+		return
+	_unlisted = updated
+	_render_catalog()
+	_status.text = "已恢复 %d 个模组。" % selected.size() if restore else "已在本机下架 %d 个模组。已安装的模组不受影响。" % selected.size()
+
+
 func _finish_catalog_refresh() -> void:
 	_catalog_pending = false
 	_repo.editable = true
@@ -353,8 +393,17 @@ func _render_catalog() -> void:
 	var selected_ids := _selected_ids(_remote)
 	var filter := _search.text.strip_edges()
 	_remote.clear()
+	var hidden := 0
+	var total := 0
 	for row: Dictionary in _catalog:
 		var id: String = row.id
+		if _catalog_repository.to_lower() == str(_config.repository).to_lower() and _config.get("merged", {}).has(id):
+			continue # Also filter cached catalogs from a previous manager.
+		var unlisted := _unlisted.has(id)
+		hidden += int(unlisted)
+		if unlisted != _show_unlisted.button_pressed:
+			continue
+		total += 1
 		var info: Dictionary = _descriptions.get(row.get("info_digest", ""), {})
 		var title: String = info.get("title", row.get("title", id))
 		var terms := "%s %s %s %s" % [title, id, info.get("description", row.get("description", "")), " ".join(info.get("authors", []))]
@@ -375,13 +424,16 @@ func _render_catalog() -> void:
 	var sync := "同步中…" if _catalog_pending else "已同步"
 	if not _catalog_pending and not _catalog_synced:
 		sync = "尚未同步" if _catalog.is_empty() else "上次同步的目录"
-	_catalog_count.text = "%d / %d 个模组  ·  %s" % [_remote.item_count, _catalog.size(), sync]
+	_show_unlisted.text = "本机已下架 (%d)" % hidden
+	_catalog_count.text = "%d / %d 个模组  ·  %s" % [_remote.item_count, total, sync]
 	_update_catalog_details()
 
 
 func _update_catalog_details() -> void:
 	var items := _selected(_remote)
-	var available := not items.is_empty()
+	_toggle_listing.text = "恢复上架" if _show_unlisted.button_pressed else "本机下架"
+	_toggle_listing.disabled = items.is_empty() or _busy or _catalog_pending or not _manager_written_version.is_empty()
+	var available := not items.is_empty() and not _show_unlisted.button_pressed
 	for item: Dictionary in items:
 		available = available and int(item.get("asset_id", 0)) > 0
 	for button: Button in _remote_buttons:
@@ -391,6 +443,8 @@ func _update_catalog_details() -> void:
 	elif items.is_empty():
 		if _remote.item_count > 0:
 			_details.text = "选择模组查看详情。Ctrl 多选，Shift 连选。"
+		elif _show_unlisted.button_pressed:
+			_details.text = "没有符合条件的已下架模组。关闭「本机已下架」可返回目录。"
 		elif not _catalog.is_empty():
 			_details.text = "没有符合条件的模组。"
 		elif _catalog_synced:
@@ -456,6 +510,8 @@ func _local_action(action: String) -> void:
 
 
 func _remote_action(download: bool) -> void:
+	if _show_unlisted.button_pressed:
+		return
 	var items := _selected(_remote)
 	if not items.is_empty():
 		_start_operation({"action": "download" if download else "release", "assets": items})
@@ -660,6 +716,9 @@ func _complete(kind: String, response: Dictionary, context := "") -> void:
 			for row: Dictionary in data.get("mods", []):
 				_installed[row.id] = row
 				var state := "启用" if row.enabled else "停用"
+				var migration: Dictionary = _config.get("merged", {}).get(row.id, {})
+				if not migration.is_empty():
+					state += " · 已合并至 " + str(migration.into)
 				if _restart_required.has(row.id):
 					state += " · 待重启"
 				var index := _local.add_item("%s  %s  ·  %s" % [row.title, row.version, state])
@@ -743,8 +802,16 @@ func _apply_runtime_change(result: Dictionary, action: String) -> bool:
 	var active: Array[Node] = []
 	for child: Node in root.get_children():
 		var script: Script = child.get_script() as Script
-		if script != null and ProjectSettings.globalize_path(script.resource_path).get_base_dir().simplify_path().nocasecmp_to(folder.simplify_path()) == 0:
+		if script == null:
+			continue
+		var path := ProjectSettings.globalize_path(script.resource_path).get_base_dir().simplify_path()
+		if path.nocasecmp_to(folder.simplify_path()) == 0:
 			active.append(child)
+		elif path.get_base_dir().nocasecmp_to(folder.get_base_dir().simplify_path()) == 0:
+			# Never start a second copy of a retired feature during a live upgrade.
+			var retired: Dictionary = _config.get("merged", {}).get(path.get_file(), {})
+			if retired.get("into", "") == result.id:
+				return false
 	# An already-loaded legacy package can adopt hot reload if its exact entry script is unchanged.
 	if old.get("enabled", false) and not old.get("hot_reload", false):
 		if active.is_empty() or not next.get("hot_reload", false):

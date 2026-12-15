@@ -2,6 +2,7 @@ $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 $script:Utf8 = [Text.UTF8Encoding]::new($false)
 $script:ManagerId = 'defilade_manager'
+$script:Catalog = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'version.json') -Raw -Encoding UTF8 | ConvertFrom-Json
 $script:ManagerFiles = @('ModManager.psm1','GameBridge.ps1','main.gd','mod.cfg','version.json')
 $script:LocalizationId = 'defilade_zh_cn'
 $script:LocalizationFolder = 'Defilade-zh-CN'
@@ -241,6 +242,119 @@ function Get-ReleaseSkipReason([string]$Game, $Receipt, [version]$ReleaseVersion
     'current'
 }
 
+# Migration is defined by the installed manager, never by a downloaded mod or catalog.
+function Get-MergedPackages($Game,$Manifest,$Receipts) {
+    foreach ($item in $script:Catalog.merged.PSObject.Properties) {
+        $id = $item.Name
+        $rule = $item.Value
+        # An old offline collection can contain an intermediate generation of the merged package.
+        $owners = @{$rule.into=$rule.since}
+        if ($rule.previous) {
+            foreach ($prior in $rule.previous.PSObject.Properties) { $owners[$prior.Name] = $prior.Value }
+        }
+        if ($id -eq $Manifest.id) {
+            foreach ($owner in $Receipts) {
+                if ($owners.ContainsKey($owner.id) -and [version]$owner.version -ge [version]$owners[$owner.id]) {
+                    throw "$id is now included in $($owner.id)."
+                }
+            }
+        }
+        if (-not $owners.ContainsKey($Manifest.id) -or [version]$Manifest.version -lt [version]$owners[$Manifest.id]) { continue }
+        $dir = Get-ModDirectory $Game $id
+        Assert-SafeDirectory $dir
+        $old = $Receipts | Where-Object id -eq $id | Select-Object -First 1
+        if (-not $old -and -not [IO.Directory]::Exists($dir)) { continue }
+        $folders = @($old.folders)
+        $allowed = @($id)
+        if ($rule.companion) { $allowed += $rule.companion }
+        if (-not $old -or $old.maintainer -ne 'goodname427' -or $id -notin $folders -or
+            $Manifest.maintainer -ne 'goodname427') { throw "Cannot automatically migrate an unmanaged package: $id" }
+        foreach ($folder in $folders) {
+            if ($folder -notin $allowed) { throw "Unexpected folder in legacy package: $folder" }
+            Assert-SafeDirectory (Get-ModDirectory $Game $folder)
+            foreach ($other in $Receipts) {
+                if ($other.id -eq $id) { continue }
+                if ($folder -in $other.folders) { throw "$($other.id) also owns $folder" }
+                # Old performance host and its dependency are replaced in one transaction.
+                if ($folder -in $other.requires -and $script:Catalog.merged.($other.id).into -ne $Manifest.id) {
+                    throw "$($other.id) still needs $folder"
+                }
+            }
+        }
+        $features = if ($rule.features) { $rule.features } elseif ($rule.flag) { "$($rule.flag).gd" } else { 'battle.gd' }
+        foreach ($feature in $features) {
+            if (-not $Manifest.files.PSObject.Properties["$($Manifest.id)/$feature"]) { throw "Missing replacement for $id ($feature)" }
+        }
+        [pscustomobject]@{ id=$id; flag=$rule.flag; folders=$folders; primary=$rule.primary; version=$old.version; enabled=Get-Enabled (Get-ModConfig $dir $id) }
+    }
+}
+
+function Copy-ModOptions($Game,$Id,$Config,$Merged,$Existing) {
+    # Only import keys already declared by this version. Keep its new defaults for other fields.
+    if ($Id -notin 'ai_grace','defilade_play_modes','direct_range','defilade_unit_ai','defilade_tank_control','defilade_unit_tooltips','defilade_perf_auto','defilade_perf_host',
+        'defilade_unit_ai_control','defilade_gameplay_assists','defilade_performance_hosting','defilade_match_trainer') { return }
+    $values = @{}
+    $sources = @($Id)
+    if ($Id -eq 'defilade_play_modes') { $sources = @('ai_grace',$Id) }
+    $primary = $Merged | Where-Object primary | Select-Object -First 1
+    if ($primary -and -not $Existing) { Write-Enabled $Config $primary.enabled }
+    # Prefer choices in the current folder over earlier generations.
+    $sources = @($Merged | Where-Object { $_.primary -or $_.id -in 'defilade_unit_ai','direct_range' } | ForEach-Object { $_.id }) + $sources
+    $files = switch ($Id) {
+        'defilade_performance_hosting' { 'host.cfg' }
+        'defilade_unit_ai_control' { 'balance.cfg'; 'ranges.csv' }
+        'defilade_perf_host' { 'host.cfg' }
+        'defilade_perf_auto' { 'host.cfg' }
+        'defilade_tank_control' { 'balance.cfg'; 'ranges.csv' }
+        'direct_range' { 'balance.cfg'; 'ranges.csv' }
+    }
+    foreach ($file in $files) {
+        $dest = Join-Path (Split-Path -Parent $Config) $file
+        if (-not [IO.File]::Exists($dest)) { continue }
+        foreach ($sourceId in @($Id) + @($Merged | Where-Object { $_.primary -or $_.id -in 'defilade_perf_host','direct_range' } | ForEach-Object { $_.id })) {
+            $source = Join-Path (Get-ModDirectory $Game $sourceId) $file
+            if ([IO.File]::Exists($source)) {
+                [IO.File]::Copy($source,$dest,$true)
+                break
+            }
+        }
+    }
+    foreach ($sourceId in $sources) {
+        $dir = Get-ModDirectory $Game $sourceId
+        Assert-SafeDirectory $dir
+        $old = Get-ModConfig $dir $sourceId
+        if (-not [IO.File]::Exists($old)) { continue }
+        foreach ($line in [IO.File]::ReadAllLines($old,$script:Utf8)) {
+            if ($line -match '^\s*([a-z][a-z0-9_]*)\s*=\s*(true|false|-?[0-9]+(?:\.[0-9]+)?|"[a-z]+")\s*$' -and $matches[1] -ne 'enabled') {
+                $values[$matches[1]] = $matches[2]
+            }
+        }
+    }
+    # A disabled primary must not silence separate features that were still enabled.
+    if ($primary -and -not $Existing) { $Existing = $primary }
+    if ($Existing -and -not (Get-Enabled $Config) -and ($Merged | Where-Object { $_.enabled -and -not $_.primary })) {
+        if ($Id -in 'defilade_tank_control','defilade_unit_ai_control') {
+            $values.manual_drive = 'false'
+            if ([version]$Existing.version -ge [version]'2.0.0') {
+                $values.attack = 'false'
+                $values.reverse = 'false'
+            }
+            Write-Enabled $Config $true
+        } elseif ($Id -in 'defilade_unit_tooltips','defilade_gameplay_assists') {
+            $values.tooltips = 'false'
+            Write-Enabled $Config $true
+        }
+    }
+    foreach ($old in $Merged) {
+        if ($old.flag) { $values[$old.flag] = $old.enabled.ToString().ToLowerInvariant() }
+    }
+    $text = Get-Text $Config
+    foreach ($key in $values.Keys) {
+        $text = [regex]::Replace($text, "(?m)^$key=[^\r\n]*", "$key=$($values[$key])")
+    }
+    [IO.File]::WriteAllText($Config,$text,$script:Utf8)
+}
+
 function Install-ModFolder([string]$GamePath, [string]$Source, $Manifest, [int]$MenuGamePid = 0, [switch]$BuildChecked, [switch]$FromRelease) {
     Use-Game $GamePath {
         param($game,$mods,$state)
@@ -260,12 +374,14 @@ function Install-ModFolder([string]$GamePath, [string]$Source, $Manifest, [int]$
             if ($owners.ContainsKey($folder) -and $owners[$folder] -ne $Manifest.id) { throw "Folder already belongs to another package: $folder" }
             Assert-SafeDirectory (Get-ModDirectory $game $folder)
         }
+        $merged = @(Get-MergedPackages $game $Manifest $receipts)
         $recoveryRoot = Join-Path $state 'recovery'
         $transaction = New-WorkFolder $recoveryRoot
         $stage = Join-Path $transaction 'incoming'
         [void][IO.Directory]::CreateDirectory($stage)
         $saved = @()
         $installed = @()
+        $savedReceipts = @()
         try {
             foreach ($folder in $Manifest.folders) {
                 $old = Get-ModDirectory $game $folder
@@ -277,12 +393,15 @@ function Install-ModFolder([string]$GamePath, [string]$Source, $Manifest, [int]$
                     if ($folder -eq $script:LocalizationId) {
                         if ([IO.File]::Exists($oldConfig)) { [IO.File]::Copy($oldConfig,$newConfig,$true) }
                     } elseif (-not (Get-Enabled $oldConfig)) { Write-Enabled $newConfig $false }
-                    if ($folder -eq 'defilade_perf_host' -and [IO.File]::Exists((Join-Path $old 'host.cfg'))) {
-                        [IO.File]::Copy((Join-Path $old 'host.cfg'),(Join-Path $new 'host.cfg'),$true)
-                    }
                 }
             }
-            foreach ($folder in @($Manifest.folders) + @($existing.folders) | Where-Object { $_ } | Select-Object -Unique) {
+            Copy-ModOptions $game $Manifest.id (Join-Path $stage "$($Manifest.id)/mod.cfg") $merged $existing
+            foreach ($old in $merged) {
+                $id = $old.id
+                [IO.File]::Move((Join-Path $state "receipts/$id.json"),(Join-Path $transaction "$id.json"))
+                $savedReceipts += $id
+            }
+            foreach ($folder in @($Manifest.folders) + @($existing.folders) + @($merged | ForEach-Object { $_.folders }) | Where-Object { $_ } | Select-Object -Unique) {
                 $directory = Get-ModDirectory $game $folder
                 if ([IO.Directory]::Exists($directory)) {
                     [IO.Directory]::Move($directory,(Join-Path $transaction $folder))
@@ -297,6 +416,7 @@ function Install-ModFolder([string]$GamePath, [string]$Source, $Manifest, [int]$
         } catch {
             foreach ($folder in $installed) { [IO.Directory]::Move((Get-ModDirectory $game $folder),(Join-Path $stage $folder)) }
             foreach ($folder in $saved) { [IO.Directory]::Move((Join-Path $transaction $folder),(Get-ModDirectory $game $folder)) }
+            foreach ($id in $savedReceipts) { [IO.File]::Move((Join-Path $transaction "$id.json"),(Join-Path $state "receipts/$id.json")) }
             throw
         } finally {
             if (-not @(Get-ChildItem -LiteralPath $stage -Force).Count) { [IO.Directory]::Delete($stage) }
@@ -551,6 +671,7 @@ function Get-GitHubHeaders([string]$Repository) {
 function Search-DefiladeReleases([string]$Repository,[string]$Query) {
     $headers = Get-GitHubHeaders $Repository
     $items = @{}
+    $visibility = @{}
     $page = 1
     do {
         try {
@@ -563,6 +684,15 @@ function Search-DefiladeReleases([string]$Repository,[string]$Query) {
         $releases = $response.Content | ConvertFrom-Json
         foreach ($release in $releases) {
             if ($release.draft -or $release.prerelease) { continue }
+            # Stable release notes can retire an ID across every page, without deleting assets.
+            foreach ($directive in [regex]::Matches([string]$release.body,'<!--\s*defilade:(unlist|relist)\s+([a-z][a-z0-9_]{1,47})\s*-->')) {
+                $target = $directive.Groups[2].Value
+                if ($target -eq $script:ManagerId) { continue }
+                $published = [DateTimeOffset]::Parse([string]$release.published_at).UtcTicks
+                if (-not $visibility[$target] -or $published -ge $visibility[$target].at) {
+                    $visibility[$target] = @{ at=$published; hidden=($directive.Groups[1].Value -eq 'unlist') }
+                }
+            }
             $descriptions = @{}
             foreach ($asset in $release.assets) {
                 if ($asset.name -cmatch '^[a-z][a-z0-9_]{1,47}--\d+\.\d+\.\d+\.json$' -and
@@ -587,7 +717,10 @@ function Search-DefiladeReleases([string]$Repository,[string]$Query) {
         }
         $page++
     } while (($response.Headers['Link'] -join ',') -match 'rel="next"')
-    $items.Values | Sort-Object id
+    if ($Repository -eq $script:Catalog.repository) {
+        foreach ($id in $script:Catalog.merged.PSObject.Properties.Name) { $items.Remove($id) }
+    }
+    $items.Values | Where-Object { -not $visibility[$_.id].hidden } | Sort-Object id
 }
 
 function Write-TransferProgress($Progress,[string]$Phase,[long]$Received = 0,[long]$Total = 0,[int]$Attempt = 1) {
@@ -758,9 +891,18 @@ function Install-DefiladeBatch([string]$GamePath, $Assets, $Archives, [int]$Menu
                 $folders.Remove($folder)
             }
         }
+        foreach ($item in $script:Catalog.merged.PSObject.Properties) {
+            if (-not $ids[$item.Name]) { continue }
+            foreach ($target in @($item.Value.into) + @($item.Value.previous.PSObject.Properties.Name)) {
+                if ($target -and $ids[$target]) { throw "Select $target without obsolete $($item.Name)." }
+            }
+        }
+        # Import preparation settings before the trainer update removes its obsolete fields.
         $ordered = @()
         while ($remaining.Count) {
-            $next = $remaining | Where-Object { -not @($_.manifest.requires | Where-Object { -not $folders.ContainsKey($_) }).Count } | Select-Object -First 1
+            $next = $remaining | Where-Object {
+                if ($_.manifest.id -in 'ai_grace','defilade_match_trainer' -and $ids['defilade_play_modes'] -and -not $folders['defilade_play_modes']) { return $false }
+                -not @($_.manifest.requires | Where-Object { -not $folders.ContainsKey($_) }).Count } | Select-Object -First 1
             if (-not $next) {
                 $missing = $remaining[0].manifest.requires | Where-Object { -not $folders.ContainsKey($_) }
                 throw "$($remaining[0].manifest.id) requires: $($missing -join ', ')"

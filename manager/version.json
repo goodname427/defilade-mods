@@ -1,4 +1,183 @@
 {
-  "version": "1.3.8",
-  "repository": "goodname427/defilade-mods"
+  "version": "1.5.1",
+  "repository": "goodname427/defilade-mods",
+  "merged": {
+    "defilade_ai_parity": {
+      "into": "defilade_lan",
+      "since": "2.83.0"
+    },
+    "reliable_attack": {
+      "into": "defilade_unit_ai_control",
+      "since": "1.0.0",
+      "flag": "attack",
+      "previous": {
+        "defilade_tank_control": "2.0.0"
+      }
+    },
+    "vehicle_reverse": {
+      "into": "defilade_unit_ai_control",
+      "since": "1.0.0",
+      "flag": "reverse",
+      "previous": {
+        "defilade_tank_control": "2.0.0"
+      }
+    },
+    "reliable_boarding": {
+      "into": "defilade_unit_ai_control",
+      "since": "1.0.0",
+      "flag": "boarding",
+      "previous": {
+        "defilade_unit_ai": "1.0.0",
+        "defilade_tank_control": "3.0.0"
+      }
+    },
+    "vehicle_service": {
+      "into": "defilade_unit_ai_control",
+      "since": "1.0.0",
+      "flag": "maintenance",
+      "previous": {
+        "defilade_unit_ai": "1.0.0",
+        "defilade_tank_control": "3.0.0"
+      }
+    },
+    "ready_strength": {
+      "into": "defilade_unit_ai_control",
+      "since": "1.0.0",
+      "flag": "readiness",
+      "previous": {
+        "defilade_unit_ai": "1.0.0",
+        "defilade_tank_control": "3.0.0"
+      }
+    },
+    "defilade_unit_ai": {
+      "into": "defilade_unit_ai_control",
+      "since": "1.0.0",
+      "flag": "unit_ai",
+      "features": [
+        "boarding.gd",
+        "maintenance.gd",
+        "readiness.gd"
+      ],
+      "previous": {
+        "defilade_tank_control": "3.0.0"
+      }
+    },
+    "aa_scud_intercept": {
+      "into": "defilade_unit_ai_control",
+      "since": "1.0.0",
+      "flag": "intercept",
+      "previous": {
+        "defilade_tank_control": "3.0.0"
+      }
+    },
+    "direct_range": {
+      "into": "defilade_unit_ai_control",
+      "since": "1.0.0",
+      "flag": "ranges",
+      "features": [
+        "ranges.gd",
+        "balance.cfg",
+        "ranges.csv",
+        "weapon_balance.gd",
+        "weapon_balance.json",
+        "fire_priority.gd"
+      ],
+      "previous": {
+        "defilade_tank_control": "3.0.0"
+      }
+    },
+    "base_buffer": {
+      "into": "defilade_gameplay_assists",
+      "since": "1.0.0",
+      "flag": "placement",
+      "previous": {
+        "defilade_unit_tooltips": "2.0.0"
+      }
+    },
+    "defilade_perf_host": {
+      "into": "defilade_performance_hosting",
+      "since": "1.0.0",
+      "flag": "dedicated_host",
+      "features": [
+        "dedicated_host.gd",
+        "host.cfg",
+        "Start Host.cmd",
+        "Stop Host.cmd",
+        "Start-DefiladePerformanceHost.ps1"
+      ],
+      "previous": {
+        "defilade_perf_auto": "7.0.0"
+      }
+    },
+    "defilade_tank_control": {
+      "into": "defilade_unit_ai_control",
+      "since": "1.0.0",
+      "primary": true,
+      "features": [
+        "main.gd",
+        "attack.gd",
+        "balance.cfg",
+        "boarding.gd",
+        "fire_priority.gd",
+        "intercept.gd",
+        "maintenance.gd",
+        "manual_drive.gd",
+        "native_patch.gd",
+        "native_patch.json",
+        "ranges.csv",
+        "ranges.gd",
+        "readiness.gd",
+        "reverse.gd",
+        "weapon_balance.gd",
+        "weapon_balance.json"
+      ],
+      "companion": "direct_range_00_tank_control_bridge"
+    },
+    "defilade_unit_tooltips": {
+      "into": "defilade_gameplay_assists",
+      "since": "1.0.0",
+      "primary": true,
+      "features": [
+        "main.gd",
+        "placement.gd",
+        "tooltips.gd"
+      ]
+    },
+    "defilade_perf_auto": {
+      "into": "defilade_performance_hosting",
+      "since": "1.0.0",
+      "primary": true,
+      "features": [
+        "main.gd",
+        "LocalPair.ps1",
+        "Start Host.cmd",
+        "Start-DefiladePerformanceHost.ps1",
+        "Stop Host.cmd",
+        "battle_budget.gd",
+        "dedicated_host.gd",
+        "host.cfg",
+        "lan_host.gd",
+        "match_hook.gd",
+        "match_hook.json",
+        "parallel.gd",
+        "pose_map.json",
+        "preferences.gd",
+        "sandbox_hook.json",
+        "sandbox_tools.gd",
+        "update_map.json"
+      ],
+      "companion": "defilade_00_perf_bridge"
+    },
+    "ai_grace": {
+      "into": "defilade_match_trainer",
+      "since": "1.0.0",
+      "primary": true,
+      "features": [
+        "main.gd",
+        "reinforcements.gd",
+        "skirmish_tools.gd",
+        "unit_protection.gd"
+      ]
+    }
+  }
 }
