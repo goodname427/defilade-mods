@@ -12,15 +12,16 @@ var _net: Script
 var _modes := []
 var _page: Control
 var _lb: Node
-var _hint: Button
+var _scroll: ScrollContainer
+var _settings: Control
+var _quick: Control
+var _draft_key := ""
+var _draft_lobby := 0
 var _start: Button
 var _selection := ""
 var _provider: Node
 var _rules := {}
 var _draft := {}
-var _dialog: CanvasLayer
-var _edit_key := ""
-var _edit_lobby := 0
 var _can_edit := false
 var _description: Label
 var _instructions := ""
@@ -103,7 +104,6 @@ func _selected() -> int:
 
 func _bind_rows() -> void:
 	_description = null
-	_hint = null
 	_start = null
 	if _modes.is_empty() or not is_instance_valid(_lb) or not _lb.in_lobby() or _lb.state != "open":
 		return
@@ -112,6 +112,7 @@ func _bind_rows() -> void:
 		if _armed_lobby:
 			_close()
 		_selection = ""
+		_draft_key = ""
 		return
 	if _lb.i_am_owner():
 		_replace(row, _next_game)
@@ -147,16 +148,8 @@ func _bind_rows() -> void:
 		rule.get_meta("value").text = "请更新模组" if _rules.is_empty() else (_modes[index].presets[preset] if packed.is_empty() else "自定义")
 		if _lb.i_am_owner():
 			_replace(rule, _next_preset)
-	_hint = _row("set:tickets")
-	if _hint:
-		# Survival has no tickets. Reuse the original row, including focus order.
-		_hint.text = "对局设置"
-		for listener in _hint.pressed.get_connections():
-			_hint.pressed.disconnect(listener.callable)
-		_hint.disabled = _rules.is_empty() or not _modes[index].host.has_method("lobby_editor")
-		_hint.mouse_filter = Control.MOUSE_FILTER_STOP
-		_hint.focus_mode = Control.FOCUS_ALL
-		_hint.pressed.connect(_open_editor)
+	if not _rules.is_empty():
+		_inline_settings(_modes[index].host, rule)
 	_start = _page.call("primary")
 	_replace(_start, _primary)
 	_status()
@@ -166,102 +159,57 @@ func _valid(index: int, preset: int) -> bool:
 	return index >= 0 and preset >= 0 and preset < _modes[index].presets.size()
 
 
-func _open_editor() -> void:
-	var index := _selected()
-	if _dialog or index < 0 or _rules.is_empty() or _lb.state != "open":
+func _inline_settings(provider: Node, mode: Button) -> void:
+	# Keep a single list inside LobbyPage's Match card, including its original
+	# rows. The scroll area is bounded so map, seats and chat stay in place.
+	var rows: VBoxContainer = _page.get("_match_rows")
+	var editing: bool = _lb.i_am_owner()
+	var factory := "lobby_editor" if editing else "lobby_view"
+	if not provider.has_method(factory) or not mode or rows.has_meta("dpm_rules"):
 		return
-	_edit_key = _selection
-	_edit_lobby = _lb.lobby
-	_can_edit = _lb.i_am_owner()
-	_draft = _rules.duplicate(true)
-	var provider: Node = _modes[index].host
-	var read_only := not _can_edit and provider.has_method("lobby_view")
-	var body: Control = provider.call("lobby_view" if read_only else "lobby_editor", _draft)
-	if not _can_edit and not read_only:
-		# Older providers only expose an editable form.
-		for field in body.find_children("*", "Control", true, false):
-			if field is SpinBox:
-				field.editable = false
-			elif field is CheckButton or field is OptionButton:
-				field.disabled = true
-	var style := load("res://scripts/ui/menu_style.gd") as Script
-	var parts := load("res://scripts/ui/lobby_parts.gd") as Script
-	_dialog = CanvasLayer.new()
-	_dialog.layer = 220
-	add_child(_dialog)
-	var dim := ColorRect.new()
-	dim.color = Color(0.015, 0.02, 0.025, 0.91)
-	_dialog.add_child(dim)
-	dim.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	var panel := PanelContainer.new()
-	style.call("pane_panel", panel, 18.0)
-	dim.add_child(panel)
-	panel.set_anchors_preset(Control.PRESET_CENTER)
-	var extent := get_viewport().get_visible_rect().size
-	var area := Vector2(minf(extent.x - 48, 680), minf(extent.y - 56, 860)) * 0.5
-	panel.offset_left = -area.x
-	panel.offset_right = area.x
-	panel.offset_top = -area.y
-	panel.offset_bottom = area.y
-	var stack := VBoxContainer.new()
-	stack.add_theme_constant_override("separation", 12)
-	panel.add_child(stack)
-	var title: Label = style.call("heading", _modes[index].title + "   /   对局设置")
-	if style.get("INK") is Color:
-		title.add_theme_color_override("font_color", style.get("INK"))
-	stack.add_child(title)
-	stack.add_child(style.call("rule"))
-	var scroll := ScrollContainer.new()
-	scroll.follow_focus = true
-	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	stack.add_child(scroll)
-	body.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	scroll.add_child(body)
-	stack.add_child(style.call("rule"))
-	stack.add_child(style.call("hint", "应用更改后，队友需要重新准备。" if _can_edit else "由房主设置，当前仅可查看。"))
-	var actions := HBoxContainer.new()
-	stack.add_child(actions)
-	if _can_edit:
-		var apply: Button = parts.call("plate", "应用", true, _apply_editor, 170.0)
-		apply.name = "ApplySettings"
-		actions.add_child(apply)
-	var back: Button = parts.call("plate", "取消" if _can_edit else "返回", false, _dismiss_editor, 126.0)
-	actions.add_child(back)
-	back.grab_focus()
+	rows.set_meta("dpm_rules", true)
+	var same_room: bool = _draft_lobby == _lb.lobby and _draft_key.get_slice(":", 0) == _selection.get_slice(":", 0)
+	var position := _scroll.scroll_vertical if same_room and is_instance_valid(_scroll) else 0
+	if not same_room or _draft_key != _selection or editing != _can_edit:
+		_draft = _rules.duplicate(true)
+	_draft_key = _selection
+	_draft_lobby = _lb.lobby
+	_can_edit = editing
+	var expanded: bool = same_room and is_instance_valid(_settings) and _settings.has_node("species") and _settings.get_node("species").visible
+	_settings = provider.call(factory, _draft)
+	if expanded and _settings.has_node("species_toggle"):
+		_settings.get_node("species_toggle").pressed.emit()
+	var ticket := _row("set:tickets")
+	if ticket:
+		ticket.hide()
+	rows.move_child(mode, 1)
+	var teams := _row("set:teams")
+	if teams:
+		rows.move_child(teams, 2)
+	_quick = _settings.get_node_or_null("common_rules")
+	if _quick:
+		_quick.reparent(rows, false)
+		rows.move_child(_quick, 3 if teams else 2)
+	rows.add_child(_settings)
+	var card := rows.get_parent()
+	_scroll = ScrollContainer.new()
+	_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	_scroll.follow_focus = true
+	_scroll.custom_minimum_size.y = clampf(get_viewport().get_visible_rect().size.y * 0.36, 225.0, 388.0)
+	card.add_child(_scroll)
+	rows.reparent(_scroll, false)
+	rows.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_scroll.set_deferred("scroll_vertical", position)
 
 
-func _editor_current() -> bool:
-	return (is_instance_valid(_page) and _page.is_visible_in_tree() and is_instance_valid(_lb)
-		and _lb.lobby == _edit_lobby and _lb.state == "open" and _lb.i_am_owner() == _can_edit
-		and _edit_key == _selection and _lb.link.lobby_data(_lb.lobby, KEY) == _edit_key)
-
-
-func _apply_editor() -> void:
-	if not _dialog or not _editor_current() or not _can_edit or _selected() < 0:
-		_dismiss_editor()
+func _sync_rules() -> void:
+	if not _can_edit or _draft_key != _selection or _draft_lobby != _lb.lobby or _draft == _rules:
 		return
 	var index := _selected()
-	var changed := _rules != _draft
+	if index < 0 or not _lb.i_am_owner() or not _modes[index].host.has_method("pack_lobby_rules"):
+		return
 	var result: Dictionary = _modes[index].host.call("pack_lobby_rules", _draft)
-	_dismiss_editor()
-	if changed:
-		_select(index, result.preset, result.data)
-
-
-func _dismiss_editor() -> void:
-	if _dialog:
-		_dialog.hide()
-		_dialog.queue_free()
-		_dialog = null
-		_draft = {}
-		if is_instance_valid(_hint) and _hint.is_visible_in_tree():
-			_hint.grab_focus()
-
-
-func _input(event: InputEvent) -> void:
-	if _dialog and event.is_action_pressed("ui_cancel"):
-		get_viewport().set_input_as_handled()
-		_dismiss_editor()
+	_select(index, result.preset, result.data)
 
 
 func _next_game(original: Callable) -> void:
@@ -294,7 +242,8 @@ func _select(index: int, preset: int, packed := "") -> void:
 func _next_preset(_native: Callable) -> void:
 	var index := _selected()
 	if index >= 0 and _lb.i_am_owner() and _lb.state == "open":
-		_select(index, (_selection.get_slice(":", 1).to_int()+1) % _modes[index].presets.size())
+		var next: int = 0 if _selection.get_slice_count(":") > 3 else (_selection.get_slice(":", 1).to_int()+1) % _modes[index].presets.size()
+		_select(index, next)
 
 
 func _blocked() -> String:
@@ -326,13 +275,13 @@ func _status() -> void:
 		_start.tooltip_text = reason
 	if is_instance_valid(_description):
 		_description.text = _instructions if reason.is_empty() else _instructions + "   ·   " + reason
-	if is_instance_valid(_hint):
-		_hint.get_meta("value").text = "调整  ›" if _lb.i_am_owner() else "查看  ›"
-		_hint.tooltip_text = "切换玩法或修改对局设置后请重新准备。"
 
 
 func _primary(native: Callable) -> void:
-	if _dialog or _lb.state != "open" or _lb.link.lobby_data(_lb.lobby, KEY) != _selection:
+	if _lb.state != "open" or _lb.link.lobby_data(_lb.lobby, KEY) != _selection:
+		return
+	if _lb.i_am_owner() and _draft_key == _selection and _draft != _rules:
+		_sync_rules()
 		return
 	if not _lb.i_am_owner() and _lb.is_ready(_lb.link.my_id):
 		_lb.link.set_member_data(_lb.lobby,CONFIRM,"")
@@ -367,8 +316,6 @@ func _primary(native: Callable) -> void:
 
 
 func _process(_delta: float) -> void:
-	if _dialog and not _editor_current():
-		_dismiss_editor()
 	if not is_instance_valid(_lb):
 		return
 	if not _modes.is_empty() and _lb.in_lobby() and _lb.state == "open" and Time.get_ticks_msec() >= _check_at:
@@ -377,6 +324,7 @@ func _process(_delta: float) -> void:
 			_page.call("rebuild")
 			return
 		if not _selection.is_empty():
+			_sync_rules()
 			_status()
 	if not is_instance_valid(_provider):
 		return

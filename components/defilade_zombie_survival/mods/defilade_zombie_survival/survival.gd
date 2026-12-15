@@ -417,6 +417,20 @@ func setup_options(cooperative := false, draft := {}, editable := true) -> Contr
 		"首波奖励":["reward_supply","reward_ammo","reward_men"],
 		"起始与地图载具":["starting_transports","map_transports"]}
 	var rows := {}
+	if not draft.is_empty():
+		# The lobby already owns the mode selector. Expose common options next
+		# to the game's team row and place the rest below its other controls.
+		groups.erase("对局预设")
+		groups.erase("坚守与准备")
+		groups["尸潮与破坏"].erase("horde")
+		groups["开局资源"].erase("starting_supply")
+		var common := VBoxContainer.new()
+		common.name = "common_rules"
+		common.add_theme_constant_override("separation", 2)
+		settings.add_child(common)
+		for key: String in ["duration", "prep", "waves", "horde", "starting_supply", "endless"]:
+			var label: String = Survival.OPTIONS[key][0]
+			_rule_row(common, rows, values, key, label + ("（每席）" if key == "starting_supply" else ""), editable)
 	for heading: String in groups:
 		if not rows.is_empty():
 			settings.add_child(style.call("rule"))
@@ -425,8 +439,10 @@ func setup_options(cooperative := false, draft := {}, editable := true) -> Contr
 			_rule_row(settings, rows, values, "presets", "模式", editable)
 		if heading == "丧尸种类":
 			var table := VBoxContainer.new()
+			table.name = "species"
 			table.add_theme_constant_override("separation", 2)
 			var button: Button = style.call("option_row", "权重与首次出场", "展开  ›", 360.0)
+			button.name = "species_toggle"
 			button.custom_minimum_size.x = 0
 			button.mouse_entered.connect(button.grab_focus)
 			button.pressed.connect(func():
@@ -462,6 +478,7 @@ func _rule_row(parent: Control, rows: Dictionary, values: Dictionary, key: Strin
 	else:
 		row = style.call("option_row", label, "", 360.0)
 	row.name = key
+	row.set_meta("lobby_key", "dpm:" + key)
 	row.custom_minimum_size.x = 0
 	rows[key] = row
 	if editable:
@@ -513,7 +530,8 @@ func _refresh_rules(rows: Dictionary, values: Dictionary) -> void:
 	rows.duration.text = "初始周期时长" if values.endless else "坚守时长"
 	rows.waves.text = "初始周期波数" if values.endless else "尸潮波数"
 	rows.blood_moon.disabled = not values.daynight
-	style.call("set_value", rows.presets, _rule_preset(values))
+	if rows.has("presets"):
+		style.call("set_value", rows.presets, _rule_preset(values))
 	for key in Survival.OPTIONS:
 		var option: Array = Survival.OPTIONS[key]
 		var text := str(values[key]) + str(option[5])

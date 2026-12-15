@@ -69,24 +69,19 @@ func _check(menu, adapter) -> bool:
 	if adapter._row("set:game").get_meta("value").text != "僵尸求生" or not page.primary().disabled:
 		return false
 	adapter._row("set:mode").pressed.emit()
-	adapter._hint.pressed.emit()
-	adjust(adapter, "prep", "ui_left", 18)
-	adapter._dismiss_editor()
-	if adapter._rules.prep != 105:
+	var rows = page.get("_match_rows")
+	if not rows.is_ancestor_of(adapter._quick) or not rows.is_ancestor_of(adapter._settings):
 		return false
-	adapter._hint.pressed.emit()
 	adjust(adapter, "prep", "ui_left", 18)
 	adjust(adapter, "starting_supply", "ui_right", 21)
-	adapter._dialog.find_child("ApplySettings", true, false).pressed.emit()
+	await get_tree().create_timer(0.6).timeout
 	if adapter._rules.prep != 15 or adapter._rules.starting_supply != 910:
 		return false
 	link.my_id = 22
 	page.rebuild()
-	adapter._hint.pressed.emit()
-	var field = adapter._dialog.find_child("prep", true, false)
-	if not field.get_meta("value").text.begins_with("15 ") or field.focus_mode != Control.FOCUS_NONE or adapter._dialog.find_child("ApplySettings", true, false):
+	var field = adapter._quick.find_child("prep", true, false)
+	if not field.get_meta("value").text.begins_with("15 ") or field.focus_mode != Control.FOCUS_NONE:
 		return false
-	adapter._dismiss_editor()
 	page.primary().pressed.emit()
 	if not lb.is_ready(22) or not adapter._armed_lobby:
 		return false
@@ -107,7 +102,7 @@ func _check(menu, adapter) -> bool:
 	return restored
 
 func adjust(adapter, key: String, action: String, count: int) -> void:
-	var row: Button = adapter._dialog.find_child(key, true, false)
+	var row: Button = adapter._quick.find_child(key, true, false)
 	var event := InputEventAction.new()
 	event.action = action
 	event.pressed = true
