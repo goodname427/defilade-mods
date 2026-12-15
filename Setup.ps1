@@ -2,7 +2,17 @@
 param([ValidateSet('Install','Update','Uninstall')][string]$Action='Install',[string]$GamePath)
 $ErrorActionPreference = 'Stop'
 Import-Module (Join-Path $PSScriptRoot 'payload/ModManager.psm1') -Force
+if (-not $GamePath) {
+    $targets = @(Find-DefiladeGames)
+    if ($targets.Count -gt 1) {
+        for ($i=0; $i -lt $targets.Count; $i++) { Write-Host "[$($i+1)] $($targets[$i])" }
+        $choice = Read-Host "Choose the game for $Action (Enter to cancel)"
+        if ($choice -notmatch '^[1-9][0-9]*$' -or [int]$choice -gt $targets.Count) { throw 'Cancelled. No changes made.' }
+        $GamePath = $targets[[int]$choice - 1]
+    }
+}
 $game = Get-DefiladePath $GamePath
+Write-Host "$Action - $game"
 switch ($Action) {
     Install {
         $manifest = Read-Manifest $PSScriptRoot

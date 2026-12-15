@@ -10,27 +10,61 @@ $script:BootstrapFiles = @{
     'avrt.dll' = 'c39116e6ef4fbaa683cd9f63167a1ed952ca94877d9b0f693b6632fa7fa676a8'
     'icudt_godot.dat' = '64e407b570a21a4b740531a14cd95f0cefc46cef3d8224fd09a0dd386fb7016a'
 }
-$script:SupportedGameHash = '9666137367d6836b9a545c96892b2d0d3232f77c68abe58a69e7ed7877d0cea3'
+function Get-GameBuild([string]$Game) {
+    Get-Hash (Join-Path $Game 'Defilade.pck')
+}
+
+function Get-ModBuilds($Manifest) {
+    if ($Manifest.game_sha256 -isnot [string] -or $Manifest.game_sha256 -cnotmatch '^[0-9a-f]{64}$') { return }
+    $Manifest.game_sha256
+    foreach ($hash in $Manifest.additional_game_sha256) {
+        if ($hash -isnot [string] -or $hash -cnotmatch '^[0-9a-f]{64}$') { throw 'Invalid additional game build.' }
+        $hash
+    }
+}
+
+function Assert-ModBuild($Manifest,[string]$Hash) {
+    if ($Hash -notin @(Get-ModBuilds $Manifest)) { throw "Incompatible or unspecified game build: $($Manifest.id). Check the mod version." }
+}
 
 function Get-ManagerHome {
     if ($env:DEFILADE_MANAGER_HOME) { return [IO.Path]::GetFullPath($env:DEFILADE_MANAGER_HOME) }
     Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'DefiladeModManager'
 }
 
+function Find-DefiladeGames([string]$Steam) {
+    if (-not $Steam) { $Steam = (Get-ItemProperty -LiteralPath 'HKCU:\Software\Valve\Steam' -ErrorAction SilentlyContinue).SteamPath }
+    if (-not $Steam) { return }
+    $roots = @($Steam)
+    $vdf = Join-Path $Steam 'steamapps/libraryfolders.vdf'
+    if ([IO.File]::Exists($vdf)) {
+        $roots += [regex]::Matches([IO.File]::ReadAllText($vdf), '"path"\s+"([^"]+)"') |
+            ForEach-Object { $_.Groups[1].Value.Replace('\\','\') }
+    }
+    $seen = @{}
+    foreach ($app in '5246700','5592220') {
+        foreach ($root in $roots) {
+            $acf = Join-Path $root "steamapps/appmanifest_$app.acf"
+            if (-not [IO.File]::Exists($acf)) { continue }
+            $data = Get-Text $acf
+            if ($data -notmatch ('"appid"\s+"'+$app+'"') -or $data -notmatch '"installdir"\s+"([^"\\/:]+)"') { continue }
+            $folder = $Matches[1]
+            if ($folder -in '.','..') { continue }
+            $dir = [IO.Path]::GetFullPath((Join-Path $root "steamapps/common/$folder"))
+            if ($seen[$dir] -or -not [IO.File]::Exists((Join-Path $dir 'Defilade.exe')) -or -not [IO.File]::Exists((Join-Path $dir 'Defilade.pck'))) { continue }
+            $seen[$dir] = $true
+            $dir
+        }
+    }
+}
+
 function Get-DefiladePath([string]$GamePath) {
     if (-not $GamePath) {
-        $steam = (Get-ItemProperty -LiteralPath 'HKCU:\Software\Valve\Steam' -ErrorAction SilentlyContinue).SteamPath
-        if (-not $steam) { throw 'Select the Defilade Demo folder.' }
-        $roots = @($steam)
-        $vdf = Join-Path $steam 'steamapps/libraryfolders.vdf'
-        if ([IO.File]::Exists($vdf)) {
-            $roots += [regex]::Matches([IO.File]::ReadAllText($vdf), '"path"\s+"([^"]+)"') |
-                ForEach-Object { $_.Groups[1].Value.Replace('\\','\') }
-        }
-        $GamePath = $roots | ForEach-Object { Join-Path $_ 'steamapps/common/Defilade Demo' } |
-            Where-Object { [IO.File]::Exists((Join-Path $_ 'Defilade.exe')) } | Select-Object -First 1
+        $choices = @(Find-DefiladeGames)
+        if ($choices.Count -gt 1) { throw 'Both editions found. Specify -GamePath or use Setup.ps1 to choose one.' }
+        $GamePath = $choices | Select-Object -First 1
     }
-    if (-not $GamePath) { throw 'Select the Defilade Demo folder.' }
+    if (-not $GamePath) { throw 'Select the installed Defilade or Defilade Demo folder with -GamePath.' }
     $path = (Get-Item -LiteralPath $GamePath).FullName
     foreach ($file in 'Defilade.exe','Defilade.pck') {
         if (-not [IO.File]::Exists((Join-Path $path $file))) { throw 'Select the folder containing Defilade.exe and Defilade.pck.' }
@@ -207,7 +241,7 @@ function Get-DefiladeMods([string]$GamePath) {
         if ([IO.Directory]::Exists($directory)) {
             $hot = $receipt.hot_reload -eq $true -and @($receipt.folders).Count -eq 1 -and -not @($receipt.requires | Where-Object { $_ }).Count -and
                 $null -ne $receipt.files.PSObject.Properties["$($receipt.id)/main.gd"]
-            [pscustomobject]@{ id=$receipt.id; title=$receipt.title; version=$receipt.version; enabled=(Get-Enabled (Get-ModConfig $directory $receipt.id)); managed=$true; hot_reload=$hot; startup_only=($receipt.id -eq $script:LocalizationId); requires=@($receipt.requires | Where-Object { $_ }) }
+            [pscustomobject]@{ id=$receipt.id; title=$receipt.title; version=$receipt.version; enabled=(Get-Enabled (Get-ModConfig $directory $receipt.id)); managed=$true; builds=@(Get-ModBuilds $receipt); hot_reload=$hot; startup_only=($receipt.id -eq $script:LocalizationId); requires=@($receipt.requires | Where-Object { $_ }) }
         }
     }
     $localization = Get-ModDirectory $game $script:LocalizationId
@@ -355,7 +389,7 @@ function Copy-ModOptions($Game,$Id,$Config,$Merged,$Existing) {
     [IO.File]::WriteAllText($Config,$text,$script:Utf8)
 }
 
-function Install-ModFolder([string]$GamePath, [string]$Source, $Manifest, [int]$MenuGamePid = 0, [switch]$BuildChecked, [switch]$FromRelease) {
+function Install-ModFolder([string]$GamePath, [string]$Source, $Manifest, [int]$MenuGamePid = 0, [string]$VerifiedHash, [switch]$FromRelease) {
     Use-Game $GamePath {
         param($game,$mods,$state)
         $receipts = @(Read-Receipts $game)
@@ -364,8 +398,12 @@ function Install-ModFolder([string]$GamePath, [string]$Source, $Manifest, [int]$
             $reason = Get-ReleaseSkipReason $game $existing $Manifest.version
             if ($reason) { return @{ skipped=$reason } }
         }
-        if (-not $BuildChecked -and $Manifest.game_sha256 -and (Get-Hash (Join-Path $game 'Defilade.pck')) -ne $Manifest.game_sha256) { throw 'This mod package targets another Defilade build.' }
+        $gameHash = if ($VerifiedHash) { $VerifiedHash } else { Get-GameBuild $game }
+        Assert-ModBuild $Manifest $gameHash
         foreach ($id in $Manifest.requires) {
+            $dependency = $receipts | Where-Object id -eq $id | Select-Object -First 1
+            if (-not $dependency) { throw "Install dependency first: $id" }
+            Assert-ModBuild $dependency $gameHash
             if (-not [IO.Directory]::Exists((Get-ModDirectory $game $id))) { throw "Install dependency first: $id" }
         }
         $owners = @{}
@@ -433,7 +471,12 @@ function Set-DefiladeModEnabled([string]$GamePath,[string]$Id,[bool]$Enabled,[in
         $receipt = Read-Receipts $game | Where-Object id -eq $Id | Select-Object -First 1
         if ($receipt) { $folders = $receipt.folders } else { $folders = @($Id) }
         if ($Enabled) {
+            if (-not $receipt) { throw "Unknown compatibility: $Id. Import a versioned mod ZIP first." }
+            $gameHash = Get-GameBuild $game
+            Assert-ModBuild $receipt $gameHash
             foreach ($requirement in $receipt.requires) {
+                $dep = Read-Receipts $game | Where-Object id -eq $requirement | Select-Object -First 1
+                Assert-ModBuild $dep $gameHash
                 $dependency = Get-ModDirectory $game $requirement
                 if (-not [IO.Directory]::Exists($dependency) -or -not (Get-Enabled (Get-ModConfig $dependency $requirement))) { throw "Enable dependency first: $requirement" }
             }
@@ -503,6 +546,10 @@ function Install-ManagerFolder([string]$Source, $Manifest, [string]$GamePath, [i
     if ($packageConfig.version -cne $Manifest.version) { throw 'The manager package version does not match its version file.' }
     Use-Game $GamePath {
         param($game,$mods,$state)
+        $hash = Get-GameBuild $game
+        if (-not $script:Catalog.builds.PSObject.Properties[$hash] -or -not $packageConfig.builds.PSObject.Properties[$hash]) {
+            throw "Unsupported Defilade build ($hash). Use a manager release for this build."
+        }
         $target = Join-Path $mods $script:ManagerId
         Assert-SafeDirectory $target
         if ($MenuGamePid) {
@@ -524,7 +571,10 @@ function Install-ManagerFolder([string]$Source, $Manifest, [string]$GamePath, [i
         try {
             foreach ($file in $script:ManagerFiles) { [IO.File]::Copy((Join-Path $payload $file),(Join-Path $incoming $file)) }
             foreach ($file in $script:BootstrapFiles.Keys) {
-                if ([IO.File]::Exists((Join-Path $game $file))) { continue }
+                if ([IO.File]::Exists((Join-Path $game $file))) {
+                    if ((Get-Hash (Join-Path $game $file)) -ne $script:BootstrapFiles[$file]) { throw "Unknown existing loader file: $file. It was not replaced." }
+                    continue
+                }
                 $sourceFile = Join-Path $Source "bootstrap/$file"
                 if (-not [IO.File]::Exists($sourceFile)) {
                     if ($file -eq 'avrt.dll') { throw 'Use the complete manager ZIP with the Defilade mod loader for a fresh installation.' }
@@ -533,9 +583,6 @@ function Install-ManagerFolder([string]$Source, $Manifest, [string]$GamePath, [i
                 if ((Get-Hash $sourceFile) -ne $script:BootstrapFiles[$file]) { throw "Invalid bootstrap file: $file" }
                 [IO.File]::Copy($sourceFile,(Join-Path $stage $file))
                 $support += $file
-            }
-            if ('avrt.dll' -in $support -and (Get-Hash (Join-Path $game 'Defilade.pck')) -ne $script:SupportedGameHash) {
-                throw 'The bundled mod loader targets a different Defilade build.'
             }
             if ([IO.Directory]::Exists($target)) { [IO.Directory]::Move($target,$previous); $saved = $true }
             [IO.Directory]::Move($incoming,$target)
@@ -718,13 +765,13 @@ function Get-ReleasePages([string]$Repository) {
     } while (($response.Headers['Link'] -join ',') -match 'rel="next"')
 }
 
-function Select-ReleaseRows($Repository,$Releases,$Query) {
+function Select-ReleaseRows($Repository,$Releases,$Query,[switch]$History) {
     $items = @{}
     $visibility = @{}
     foreach ($release in $releases) {
         if ($release.draft -or $release.prerelease) { continue }
         # Stable release notes can retire an ID across every page, without deleting assets.
-        foreach ($directive in [regex]::Matches([string]$release.body,'<!--\s*defilade:(unlist|relist)\s+([a-z][a-z0-9_]{1,47})\s*-->')) {
+        foreach ($directive in [regex]::Matches("$($release.body)",'<!--\s*defilade:(unlist|relist)\s+([a-z][a-z0-9_]{1,47})\s*-->')) {
             $target = $directive.Groups[2].Value
             if ($target -eq $script:ManagerId) { continue }
             $published = [DateTimeOffset]::Parse([string]$release.published_at).UtcTicks
@@ -745,22 +792,31 @@ function Select-ReleaseRows($Repository,$Releases,$Query) {
             if ($asset.digest -notmatch '^sha256:[a-f0-9]{64}$' -or $asset.state -ne 'uploaded') { continue }
             if ($Query -and "$id $($release.name)".IndexOf($Query,[StringComparison]::OrdinalIgnoreCase) -lt 0) { continue }
             $info = $descriptions["$id--$version"]
-            if (-not $items.ContainsKey($id) -or [version]$items[$id].version -lt [version]$version -or
-                ($items[$id].version -eq $version -and $info -and -not $items[$id].info_asset)) {
+            $key = if ($History -and $id -ne $script:ManagerId) { "$id/$version/$($asset.id)" } else { $id }
+            if (-not $items.ContainsKey($key) -or [version]$items[$key].version -lt [version]$version -or
+                ($items[$key].version -eq $version -and $info -and -not $items[$key].info_asset)) {
                 $label = ([string]$asset.label) -split ' \| ', 2
                 $title = if ($label[0].Trim()) { $label[0].Trim() } else { $id }
                 $description = if ($label.Count -gt 1) { $label[1].Trim() } else { '' }
-                $items[$id] = [pscustomobject]@{ id=$id; version=$version; title=$title; description=$description; release=$release.name; tag=[string]$release.tag_name; asset_id=[long]$asset.id; size=[long]$asset.size; digest=$asset.digest.Substring(7); repository=$Repository; info_asset=$info.id; info_digest=$(if ($info) { $info.digest.Substring(7) }) }
+                # Current releases declare exact PCKs in their notes. Older, immutable assets
+                # are mapped by verified archive digest, never by a tag or version range.
+                $hashes = @()
+                $pattern = '<!--\s*defilade:builds\s+' + [regex]::Escape("$id--$version") + '\s+([a-f0-9]{64}(?:,[a-f0-9]{64})*)\s*-->'
+                if ([string]$release.body -cmatch $pattern) { $hashes = @($Matches[1].Split(',')) }
+                elseif ($asset.digest.Substring(7) -in $script:Catalog.legacy_demo_archives) { $hashes = @($script:Catalog.demo_hash) }
+                $items[$key] = [pscustomobject]@{ id=$id; version=$version; builds=$hashes; title=$title; description=$description; release=$release.name; tag=[string]$release.tag_name; asset_id=[long]$asset.id; size=[long]$asset.size; digest=$asset.digest.Substring(7); repository=$Repository; info_asset=$info.id; info_digest=$(if ($info) { $info.digest.Substring(7) }) }
             }
         }
     }
-    if ($Repository -eq $script:Catalog.repository) {
+    if (-not $History -and $Repository -eq $script:Catalog.repository) {
         foreach ($id in $script:Catalog.merged.PSObject.Properties.Name) { $items.Remove($id) }
     }
-    $items.Values | Where-Object { -not $visibility[$_.id].hidden } | Sort-Object id
+    $items.Values | Where-Object {
+        -not $visibility[$_.id].hidden -or ($History -and $Repository -eq $script:Catalog.repository -and $script:Catalog.merged.PSObject.Properties[$_.id])
+    } | Sort-Object id,@{Expression={[version]$_.version};Descending=$true},@{Expression={$_.asset_id};Descending=$true}
 }
 
-function Get-PublicCatalog($Repository,$Query) {
+function Get-PublicCatalog($Repository,$Query,[switch]$History) {
     # Only the official repository publishes this snapshot. Never switch repositories on error.
     $uri = "https://raw.githubusercontent.com/$Repository/master/release-catalog.json"
     $response = Invoke-WebRequest -Uri $uri -UseBasicParsing -TimeoutSec 12 -Headers @{'User-Agent'='Defilade-Mod-Manager'}
@@ -768,32 +824,34 @@ function Get-PublicCatalog($Repository,$Query) {
     $catalog = $raw | ConvertFrom-Json
     if ($catalog.schema -ne 1 -or $catalog.repository -ne $Repository -or -not $catalog.rows) { throw 'Invalid backup catalog.' }
     $seen = @{}
-    foreach ($row in $catalog.rows) {
+    $rows = if ($History -and $catalog.history) { $catalog.history } else { $catalog.rows }
+    foreach ($row in $rows) {
+        $key = if ($History -and $row.id -ne $script:ManagerId) { "$($row.id)/$($row.asset_id)" } else { $row.id }
         Assert-ReleaseSelection $row
-        if ($row.repository -ne $Repository -or $seen[$row.id] -or -not (Get-ReleaseLink $row 'zip')) { throw 'Invalid backup entry.' }
-        $seen[$row.id] = $true
-        if ($script:Catalog.merged.PSObject.Properties[$row.id]) { continue }
+        if ($row.repository -ne $Repository -or $seen[$key] -or -not (Get-ReleaseLink $row 'zip')) { throw 'Invalid backup entry.' }
+        $seen[$key] = $true
+        if (-not $History -and $script:Catalog.merged.PSObject.Properties[$row.id]) { continue }
         if ($Query -and "$($row.id) $($row.release)".IndexOf($Query,[StringComparison]::OrdinalIgnoreCase) -lt 0) { continue }
         $row | Add-Member -NotePropertyName snapshot -NotePropertyValue $true -PassThru
     }
     if (-not $seen[$script:ManagerId]) { throw 'Missing manager in backup catalog.' }
 }
 
-function Search-DefiladeReleases([string]$Repository,[string]$Query) {
+function Search-DefiladeReleases([string]$Repository,[string]$Query,[switch]$History) {
     $null = Get-GitHubHeaders $Repository
     $official = $Repository -eq $script:Catalog.repository
     if (-not $official -or -not (Test-ApiPaused)) {
         try {
             # Buffer every page before emitting results. Never mix a partial API result with the snapshot.
             $pages = @(Get-ReleasePages $Repository)
-            $rows = @(Select-ReleaseRows $Repository $pages $Query)
+            $rows = @(Select-ReleaseRows $Repository $pages $Query -History:$History)
             return $rows
         } catch {
             if (-not $official -or $_.Exception.Message -like 'Public GitHub repository unavailable:*') { throw }
         }
     }
     try {
-        $backup = @(Get-PublicCatalog $script:Catalog.repository $Query)
+        $backup = @(Get-PublicCatalog $script:Catalog.repository $Query -History:$History)
         return $backup
     } catch {
         throw "GitHub API and backup catalog unavailable. Retry later. $($_.Exception.Message)"
@@ -920,6 +978,7 @@ function Install-DefiladeBatch([string]$GamePath, $Assets, $Archives, [int]$Menu
             if ($ids.ContainsKey($asset.id)) { throw "Selected more than one version of $($asset.id)." }
             $ids[$asset.id] = $true
             $reason = Get-ReleaseSkipReason $game $receipts[$asset.id] $asset.version
+            if ($asset.explicit_version -eq $true -and $reason -eq 'newer') { $reason = '' }
             if ($reason) { $skipped.Add(@{ id=$asset.id; ok=$true; skipped=$reason }) }
             else { $asset }
         }
@@ -962,11 +1021,10 @@ function Install-DefiladeBatch([string]$GamePath, $Assets, $Archives, [int]$Menu
                 if ($ids.ContainsKey($manifest.id)) { throw "Selected more than one version of $($manifest.id)." }
                 $ids[$manifest.id] = $true
             }
-            if ($manifest.game_sha256) {
-                if (-not $gameHash) { $gameHash = Get-Hash (Join-Path $game 'Defilade.pck') }
-                if ($gameHash -ne $manifest.game_sha256) { throw "Incompatible game build: $($manifest.id)" }
-            }
-            $remaining.Add(@{ source=$source; manifest=$manifest; fromRelease=$fromRelease })
+            if (-not $gameHash) { $gameHash = Get-GameBuild $game }
+            if ($fromRelease -and $gameHash -notin @($entry.builds)) { throw "Missing or incompatible release build: $($manifest.id)" }
+            Assert-ModBuild $manifest $gameHash
+            $remaining.Add(@{ source=$source; manifest=$manifest; fromRelease=($fromRelease -and $entry.explicit_version -ne $true) })
         }
 
         if ($ProgressPath) { Write-TransferProgress @{ path=$ProgressPath } 'preparing' }
@@ -1016,7 +1074,7 @@ function Install-DefiladeBatch([string]$GamePath, $Assets, $Archives, [int]$Menu
                 if ($ProgressPath) {
                     Write-TransferProgress @{ path=$ProgressPath; index=$index; count=$ordered.Count; title=$package.manifest.title } 'installing'
                 }
-                $installed = Install-ModFolder $game $package.source $package.manifest $MenuGamePid -BuildChecked -FromRelease:$package.fromRelease
+                $installed = Install-ModFolder $game $package.source $package.manifest $MenuGamePid -VerifiedHash $gameHash -FromRelease:$package.fromRelease
                 if ($installed.skipped) { @{ id=$id; ok=$true; skipped=$installed.skipped } }
                 else { @{ id=$id; ok=$true } }
             } catch { @{ id=$id; ok=$false; error=$_.Exception.Message } }
@@ -1049,10 +1107,13 @@ function Install-DefiladeRelease($Asset,[string]$GamePath,[switch]$DownloadOnly,
             Assert-SafeDirectory $path
             [void][IO.Directory]::CreateDirectory($path)
             $destination = Join-Path $path "$($Asset.id)--$($Asset.version).zip"
+            if ([IO.File]::Exists($destination) -and (Get-Hash $destination) -ne $Asset.digest) {
+                $destination = Join-Path $path "$($Asset.id)--$($Asset.version)-$($Asset.asset_id).zip"
+            }
             [IO.File]::Copy($archive,$destination,$true)
             $destination
         } else { Install-DefiladePackage $archive $GamePath $Asset.id $Asset.version -MenuGamePid $MenuGamePid -Progress $Progress }
     } finally { Remove-WorkFolder $root $stage }
 }
 
-Export-ModuleMember -Function Get-ManagerHome, Get-DefiladePath, Get-DefiladeMods, Read-Manifest, Install-ManagerFolder, Remove-DefiladeManager, Install-DefiladePackage, Remove-DefiladeMod, Set-DefiladeModEnabled, Search-DefiladeReleases, Install-DefiladeRelease, Get-DefiladeReleaseInfo, Install-DefiladeBatch
+Export-ModuleMember -Function Find-DefiladeGames, Get-GameBuild, Get-ManagerHome, Get-DefiladePath, Get-DefiladeMods, Read-Manifest, Install-ManagerFolder, Remove-DefiladeManager, Install-DefiladePackage, Remove-DefiladeMod, Set-DefiladeModEnabled, Search-DefiladeReleases, Install-DefiladeRelease, Get-DefiladeReleaseInfo, Install-DefiladeBatch

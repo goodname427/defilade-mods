@@ -16,6 +16,11 @@ var _version_pending := false
 var _search: LineEdit
 var _repo: LineEdit
 var _catalog_count: Label
+var _build_hash := ""
+var _versions: OptionButton
+var _archive_ids: CheckButton
+var _releases := {}
+var _picks := {}
 var _unlisted := {}
 var _show_unlisted: CheckButton
 var _toggle_listing: Button
@@ -131,6 +136,10 @@ func _build_ui() -> void:
 	_show_unlisted.text = "本机已下架"
 	_show_unlisted.toggled.connect(func(_on: bool): _render_catalog())
 	criteria.add_child(_show_unlisted)
+	_archive_ids = CheckButton.new()
+	_archive_ids.text = "已合并旧包"
+	_archive_ids.toggled.connect(func(_on: bool): _render_catalog())
+	criteria.add_child(_archive_ids)
 	_catalog_count = Label.new()
 	remote.add_child(_catalog_count)
 	_remote = ItemList.new()
@@ -139,6 +148,11 @@ func _build_ui() -> void:
 	_remote.custom_minimum_size.y = 135.0
 	_remote.multi_selected.connect(func(_index: int, _selected_now: bool): _update_catalog_details())
 	remote.add_child(_remote)
+	_versions = OptionButton.new()
+	_versions.fit_to_longest_item = false
+	_versions.hide()
+	_versions.item_selected.connect(_pick_version)
+	remote.add_child(_versions)
 	_details = RichTextLabel.new()
 	_details.custom_minimum_size.y = 90
 	remote.add_child(_details)
@@ -276,6 +290,7 @@ func _process(delta: float) -> void:
 			_layout_page()
 		if not _polled_once:
 			_polled_once = true
+			_request("build", {"action": "build"})
 			_check_manager_version()
 	for id: String in _requests.keys():
 		var record: Array = _requests[id]
@@ -339,6 +354,7 @@ func _refresh_catalog(reuse_startup := false) -> void:
 		return
 	var repository := _repo.text.strip_edges()
 	if _catalog_repository != repository:
+		_picks.clear()
 		_catalog_repository = repository
 		_catalog.clear()
 		_catalog_synced = false
@@ -353,6 +369,9 @@ func _refresh_catalog(reuse_startup := false) -> void:
 			for row: Variant in saved.rows:
 				if row is Dictionary and row.has("id") and row.has("version"):
 					_catalog.append(row)
+		if _catalog.is_empty() and repository.to_lower() == str(_config.repository).to_lower():
+			for row: Dictionary in _config.get("offline", []):
+				_catalog.append(row)
 	# The version check already reads every release. Share it when opening the default list.
 	if reuse_startup and repository.to_lower() == str(_config.repository).to_lower():
 		if _version_pending:
@@ -370,7 +389,7 @@ func _refresh_catalog(reuse_startup := false) -> void:
 
 
 func _catalog_cache_path() -> String:
-	return "user://defilade_catalog_%s.json" % _catalog_repository.to_lower().sha256_text()
+	return "user://defilade_versions_%s.json" % _catalog_repository.to_lower().sha256_text()
 
 
 func _listing_path() -> String:
@@ -404,16 +423,56 @@ func _finish_catalog_refresh() -> void:
 	_render_catalog()
 
 
+func _build_name(hash_text: String) -> String:
+	if hash_text.is_empty():
+		return "正在核对游戏版本…"
+	return _config.builds.get(hash_text, "SHA-256 " + hash_text.left(12))
+
+
+func _supports(row: Dictionary) -> String:
+	var names := PackedStringArray()
+	for hash_text: String in row.get("builds", []):
+		names.append(_build_name(hash_text))
+	return "未标明适配版本" if names.is_empty() else "适配 " + " / ".join(names)
+
+
+func _compatible(row: Dictionary) -> bool:
+	return not _build_hash.is_empty() and _build_hash in row.get("builds", [])
+
+
+func _retired(id: String) -> bool:
+	return _catalog_repository.to_lower() == str(_config.repository).to_lower() and _config.get("merged", {}).has(id)
+
+
+func _pick_version(index: int) -> void:
+	var choice: Dictionary = _versions.get_item_metadata(index)
+	_picks[choice.id] = choice.asset_id
+	_render_catalog()
+
+
 func _render_catalog() -> void:
 	var selected_ids := _selected_ids(_remote)
 	var filter := _search.text.strip_edges()
 	_remote.clear()
 	var hidden := 0
+	var installable := 0
 	var total := 0
-	for row: Dictionary in _catalog:
-		var id: String = row.id
-		if _catalog_repository.to_lower() == str(_config.repository).to_lower() and _config.get("merged", {}).has(id):
-			continue # Also filter cached catalogs from a previous manager.
+	_releases.clear()
+	for release: Dictionary in _catalog:
+		if _retired(release.id) != _archive_ids.button_pressed:
+			continue
+		if not _releases.has(release.id):
+			_releases[release.id] = []
+		_releases[release.id].append(release)
+	for id: String in _releases:
+		var versions: Array = _releases[id]
+		var row: Dictionary = versions[0]
+		for candidate: Dictionary in versions:
+			if _picks.get(id) == candidate.asset_id:
+				row = candidate
+				break
+			if not _compatible(row) and _compatible(candidate):
+				row = candidate
 		var unlisted := _unlisted.has(id)
 		hidden += int(unlisted)
 		if unlisted != _show_unlisted.button_pressed:
@@ -432,7 +491,13 @@ func _render_catalog() -> void:
 				state += " · 有更新"
 		if _restart_required.has(id):
 			state += " · 待重启"
-		var index := _remote.add_item("%s  %s  ·  %s" % [title, row.version, state])
+		if _retired(id) or not _compatible(row):
+			state = "仅下载"
+		else:
+			installable += 1
+			if not local.is_empty() and _newer(str(local.version), row.version) and _picks.has(id):
+				state = "将回退至所选版本"
+		var index := _remote.add_item("%s  %s  ·  %s  ·  %s" % [title, row.version, _supports(row), state])
 		_remote.set_item_metadata(index, row)
 		if selected_ids.has(id):
 			_remote.select(index, false)
@@ -440,9 +505,9 @@ func _render_catalog() -> void:
 	if _catalog_synced and _snapshot and not _catalog_pending:
 		sync = "备用目录"
 	if not _catalog_pending and not _catalog_synced:
-		sync = "尚未同步" if _catalog.is_empty() else "上次同步的目录"
+		sync = "尚未同步" if _catalog.is_empty() else "本机目录"
 	_show_unlisted.text = "本机已下架 (%d)" % hidden
-	_catalog_count.text = "%d / %d 个模组  ·  %s" % [_remote.item_count, total, sync]
+	_catalog_count.text = "当前游戏 %s  ·  显示 %d / %d  ·  可安装 %d  ·  %s" % [_build_name(_build_hash), _remote.item_count, total, installable, sync]
 	_update_catalog_details()
 
 
@@ -455,11 +520,30 @@ func _update_catalog_details() -> void:
 		available = available and int(item.get("asset_id", 0)) > 0
 	for button: Button in _remote_buttons:
 		button.disabled = _busy or not available or not _manager_written_version.is_empty()
+	var can_install := available
+	for item: Dictionary in items:
+		if not _compatible(item) or _retired(item.id):
+			can_install = false
+	_remote_buttons[1].disabled = _remote_buttons[1].disabled or not can_install
+	_remote_buttons[1].tooltip_text = "" if can_install else "未适配当前游戏或已合并的包只能下载"
+	_versions.clear()
+	_versions.visible = items.size() == 1
+	if _versions.visible:
+		for choice: Dictionary in _releases[items[0].id]:
+			var text := "版本 %s  ·  %s  ·  %s" % [choice.version, _supports(choice), choice.tag]
+			if not _compatible(choice) or _retired(choice.id):
+				text += "  ·  仅下载"
+			_versions.add_item(text)
+			var index := _versions.item_count - 1
+			_versions.set_item_metadata(index, choice)
+			if choice.asset_id == items[0].asset_id:
+				_versions.select(index)
+		_versions.disabled = _busy
 	if items.size() > 1:
 		_details.text = "已选 %d 个模组。单选可查看作者、版本和说明。" % items.size()
 	elif items.is_empty():
 		if _remote.item_count > 0:
-			_details.text = "选择模组查看详情。Ctrl 多选，Shift 连选。"
+			_details.text = "单选模组可切换历史版本。仅下载的版本不适配当前游戏或已被合并。"
 		elif _show_unlisted.button_pressed:
 			_details.text = "没有符合条件的已下架模组。关闭「本机已下架」可返回目录。"
 		elif not _catalog.is_empty():
@@ -518,6 +602,9 @@ func _update_local_buttons() -> void:
 	var disabled := _busy or _local.get_selected_items().is_empty() or not _manager_written_version.is_empty()
 	for button: Button in _local_buttons:
 		button.disabled = disabled
+	for item: Dictionary in _selected(_local):
+		if not _compatible(item):
+			_local_buttons[0].disabled = true
 
 
 func _local_action(action: String) -> void:
@@ -529,7 +616,12 @@ func _local_action(action: String) -> void:
 func _remote_action(download: bool) -> void:
 	if _show_unlisted.button_pressed:
 		return
-	var items := _selected(_remote)
+	var items := _selected(_remote).duplicate(true)
+	for item: Dictionary in items:
+		if not download and (not _compatible(item) or _retired(item.id)):
+			_status.text = "选中的模组包含仅可下载的版本。"
+			return
+		item["explicit_version"] = _picks.get(item.id) == item.asset_id
 	if not items.is_empty():
 		_start_operation({"action": "download" if download else "release", "assets": items})
 
@@ -724,16 +816,26 @@ func _complete(kind: String, response: Dictionary, context := "") -> void:
 		_update_catalog_details()
 		return
 	if not response.ok:
+		if kind == "build":
+			_catalog_count.text = "无法核对当前游戏版本，请重启游戏。"
+			return
 		if kind == "remote":
 			_catalog_synced = false
 			_finish_catalog_refresh()
 			if str(response.error).contains("backup catalog unavailable"):
 				_status.text = "GitHub 暂时无法连接，正在使用上次的目录。" if not _catalog.is_empty() else "暂时无法获取 GitHub 目录，请稍后刷新。"
 				return
+		if str(response.error).begins_with("Incompatible or unspecified game build:"):
+			_status.text = "模组未声明支持当前游戏版本，已取消安装或启用。请在目录中选择与游戏匹配的版本。"
+			return
 		_status.text = String(response.error).left(300)
 		return
 	var data: Variant = response.data
 	match kind:
+		"build":
+			_build_hash = data.hash
+			_render_catalog()
+			_update_local_buttons()
 		"local":
 			_local_loaded = true
 			var selected_ids := _selected_ids(_local)
@@ -747,7 +849,7 @@ func _complete(kind: String, response: Dictionary, context := "") -> void:
 					state += " · 已合并至 " + str(migration.into)
 				if _restart_required.has(row.id):
 					state += " · 待重启"
-				var index := _local.add_item("%s  %s  ·  %s" % [row.title, row.version, state])
+				var index := _local.add_item("%s  %s  ·  %s  ·  %s" % [row.title, row.version, _supports(row), state])
 				_local.set_item_metadata(index, row)
 				if selected_ids.has(row.id):
 					_local.select(index, false)
@@ -758,6 +860,11 @@ func _complete(kind: String, response: Dictionary, context := "") -> void:
 				_startup_rows = data
 				_startup_time = Time.get_ticks_msec()
 			_snapshot = not data.is_empty() and data[0].get("snapshot", false)
+			if _snapshot and not data[0].has("builds") and not _catalog.is_empty():
+				_catalog_synced = false
+				_finish_catalog_refresh()
+				_status.text = "备用目录缺少版本信息，已保留本机版本目录。"
+				return
 			_catalog.clear()
 			_info_failed.clear()
 			for row: Dictionary in data:
@@ -772,6 +879,10 @@ func _complete(kind: String, response: Dictionary, context := "") -> void:
 		"download":
 			var failed: Array = data.filter(func(row: Dictionary): return not row.ok)
 			_status.text = "已下载并校验 %d 个模组。" % (data.size() - failed.size())
+			for row: Dictionary in data:
+				if row.ok:
+					_status.text += "  " + str(row.path).get_base_dir()
+					break
 			if not failed.is_empty():
 				_status.text += " %s 下载失败：%s" % [failed[0].id, str(failed[0].error).left(170)]
 		"apply":
