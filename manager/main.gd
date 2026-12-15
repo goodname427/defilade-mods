@@ -116,6 +116,10 @@ var _unlisted := {}
 var _show_unlisted: Button
 var _toggle_listing: Button
 var _details: RichTextLabel
+var _detail_title: Label
+var _credits: Button
+var _detail_asset := -1
+var _show_credits := false
 var _remote_buttons: Array[Button] = []
 var _local_buttons: Array[Button] = []
 var _catalog: Array[Dictionary] = []
@@ -240,7 +244,16 @@ func _build_ui() -> void:
 	_chip(pick, "清空选择", _clear_selection.bind(_remote))
 	_toggle_listing = _chip(pick, "本机下架", _change_listing)
 	_toggle_listing.tooltip_text = "仅隐藏本机目录中的条目，可在筛选与来源中恢复。"
-	right.add_child(_menu_style.call("heading", "GitHub Releases"))
+	var detail_heading := HBoxContainer.new()
+	right.add_child(detail_heading)
+	_detail_title = _menu_style.call("heading", "GitHub Releases")
+	_detail_title.add_theme_font_size_override("font_size", 21)
+	_detail_title.add_theme_color_override("font_color", _menu_style.get_script_constant_map().get("INK", Color.WHITE))
+	_detail_title.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	_detail_title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	detail_heading.add_child(_detail_title)
+	_credits = _chip(detail_heading, "作者与来源", _toggle_credits)
+	_credits.hide()
 	_versions = OptionButton.new()
 	_versions.fit_to_longest_item = false
 	_versions.clip_text = true
@@ -255,16 +268,25 @@ func _build_ui() -> void:
 	sample.free()
 	right.add_child(_versions)
 	_details = RichTextLabel.new()
-	_details.add_theme_font_override("normal_font", title.get_theme_font("font"))
-	_details.add_theme_font_size_override("normal_font_size", 16)
-	_details.add_theme_constant_override("line_separation", 6)
+	var prose: Label = _menu_style.call("hint", "")
+	_details.add_theme_font_override("normal_font", prose.get_theme_font("font"))
+	prose.free()
+	_details.add_theme_font_size_override("normal_font_size", 17)
+	_details.add_theme_constant_override("line_separation", 8)
 	_details.add_theme_color_override("default_color", _menu_style.get_script_constant_map().get("INK", Color.WHITE))
 	_details.custom_minimum_size.y = 98
 	_details.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	right.add_child(_details)
-	_primary = _button(right, "在线安装或更新", _remote_action.bind(false))
+	right.add_child(_menu_style.call("rule", 0.0))
+	var actions_row := HBoxContainer.new()
+	actions_row.add_theme_constant_override("separation", 12)
+	right.add_child(actions_row)
+	_primary = _button(actions_row, "在线安装或更新", _remote_action.bind(false))
+	_primary.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_primary.add_theme_color_override("font_color", _menu_style.get_script_constant_map().get("ACCENT", Color.WHITE))
-	_remote_buttons.append(_button(right, "仅下载", _remote_action.bind(true)))
+	var download := _button(actions_row, "仅下载", _remote_action.bind(true))
+	download.custom_minimum_size.x = 120
+	_remote_buttons.append(download)
 	_remote_buttons.append(_primary)
 	_local_page = _columns(body)
 	var installed := _column(_local_page)
@@ -678,6 +700,11 @@ func _render_catalog() -> void:
 	_update_catalog_details()
 
 
+func _toggle_credits() -> void:
+	_show_credits = not _show_credits
+	_update_catalog_details()
+
+
 func _update_catalog_details() -> void:
 	var items := _selected(_remote)
 	_toggle_listing.text = "恢复上架" if _show_unlisted.button_pressed else "本机下架"
@@ -697,7 +724,10 @@ func _update_catalog_details() -> void:
 	_versions.visible = items.size() == 1
 	if _versions.visible:
 		for choice: Dictionary in _releases[items[0].id]:
-			var text := "选择版本   /   %s  ·  %s" % [choice.version, _supports(choice).split(" · ")[0]]
+			var target := _supports(choice)
+			if choice.get("builds", []).size() == 1:
+				target = target.split(" · ")[0]
+			var text := "v%s   /   %s" % [choice.version, target]
 			if not _compatible(choice) or _retired(choice.id):
 				text += "  ·  仅下载"
 			_versions.add_item(text)
@@ -706,12 +736,26 @@ func _update_catalog_details() -> void:
 			_versions.get_popup().set_item_tooltip(index, _supports(choice) + "  /  " + str(choice.tag))
 			if choice.asset_id == items[0].asset_id:
 				_versions.select(index)
+				_versions.tooltip_text = _supports(choice)
 		_versions.disabled = _busy
+	var asset := int(items[0].asset_id) if items.size() == 1 else -1
+	if asset != _detail_asset:
+		_show_credits = false
+		_detail_asset = asset
+		_details.scroll_to_line(0)
+	_credits.visible = items.size() == 1
+	_credits.text = "返回简介" if _show_credits else "作者与来源"
+	_detail_title.text = "GitHub Releases"
+	_detail_title.tooltip_text = ""
 	if items.size() > 1:
-		_details.text = "已选 %d 个模组。单选可查看作者、版本和说明。" % items.size()
+		_detail_title.text = "已选 %d 个模组" % items.size()
+		var names := PackedStringArray()
+		for row: Dictionary in items:
+			names.append("%s    v%s" % [row.get("title", row.id), row.version])
+		_details.text = "\n".join(names)
 	elif items.is_empty():
 		if _remote.item_count > 0:
-			_details.text = "从 GitHub Releases 直接安装或更新，默认选择适配当前游戏的最新版本。单选可切换历史版本。"
+			_details.text = "选择左侧模组查看简介。默认使用最新兼容版本，也可切换到历史版本。"
 		elif _show_unlisted.button_pressed:
 			_details.text = "没有符合条件的已下架模组。关闭「本机已下架」可返回目录。"
 		elif not _catalog.is_empty():
@@ -735,14 +779,24 @@ func _update_catalog_details() -> void:
 					_info_failed[key] = true
 			if description.is_empty():
 				description = "说明加载失败，可刷新重试。" if _info_failed.has(key) else "正在读取发布说明…"
-		var version: String = title
-		if not author.is_empty():
-			version += "  ·  作者 %s" % author
-		elif not str(info.get("maintainer", "")).is_empty():
-			version += "  ·  维护者 %s" % info.maintainer
-		if info.get("hot_reload", false):
-			version += "  ·  支持热重载"
-		_details.text = "%s\n%s\n\n%s" % [version, _supports(item), description if not description.is_empty() else "发布者未提供说明。"]
+		_detail_title.text = title
+		_detail_title.tooltip_text = title
+		if _show_credits:
+			var lines := PackedStringArray()
+			if not author.is_empty():
+				lines.append("作者    " + author)
+			elif _info_requests.has(key):
+				lines.append("正在读取署名…")
+			if info.get("maintainer", "") not in ["", author]:
+				lines.append("维护    " + str(info.maintainer))
+			lines.append("来源    " + str(item.repository))
+			lines.append("发布    " + str(item.tag))
+			lines.append(_supports(item))
+			_details.text = "\n".join(lines)
+		else:
+			_details.text = description.strip_edges() if not description.is_empty() else "发布者未提供说明。"
+			if info.get("hot_reload", false):
+				_details.text += "\n\n支持热重载"
 
 
 func _selected(list: ModRows) -> Array[Dictionary]:
