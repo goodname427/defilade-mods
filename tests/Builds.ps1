@@ -105,6 +105,16 @@ $module = Import-Module (Join-Path $PSScriptRoot '../manager/ModManager.psm1') -
         $current=@(Select-ReleaseRows $script:Catalog.repository @($releases[2]) '' -History)[0]
         if ($current.game_versions -cne '>=0.1.9 <0.2.0' -or $current.game_app_id -ne 5246700) { throw 'Lost version range' }
         Assert-ModBuild $current $unknown $target -ReleaseRow
+        $row = '{"id":"sample","game_app_id":5246700.0,"game_versions":">=0.1.238 <=0.1.239"}' | ConvertFrom-Json
+        $hash = $script:Catalog.builds.PSObject.Properties | Where-Object Value -like '*0.1.238 *' | Select-Object -First 1 -ExpandProperty Name
+        Assert-ModBuild $row $hash -ReleaseRow
+        foreach ($invalid in 5246700.1,5592220.0,'5246700.01',@('5246700'),$null) {
+            $row.game_app_id = $invalid
+            $denied = $false
+            try { Assert-ModBuild $row $hash -ReleaseRow } catch { $denied = $true }
+            if (!$denied) { throw "Invalid release edition accepted: $invalid" }
+        }
+        'PASS Godot release IDs on Windows PowerShell, fractions and wrong editions rejected'
         'PASS version list, inclusive and exclusive ranges, wildcard, edition isolation, live builds and legacy packages'
         'PASS dual Steam libraries, multi-build manifests, unknown build rejection and version history'
     } finally {

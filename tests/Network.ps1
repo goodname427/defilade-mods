@@ -23,7 +23,7 @@ $homeBefore = $env:DEFILADE_MANAGER_HOME
                 $release = @{ tag_name='v2.1.0'; name='Sample'; assets=@($asset) }
                 return @{Content=(ConvertTo-Json -InputObject @($release) -Depth 5);Headers=@{}}
             }
-            if ($Uri -ne "https://raw.githubusercontent.com/$repo/master/release-catalog.json") { throw "Unexpected host: $Uri" }
+            if ($Uri -ne "https://raw.githubusercontent.com/$repo/master/release-catalog.json?manager=$($script:Catalog.version)") { throw "Unexpected host: $Uri" }
             $state.raw++
             if ($state.invalid) { return @{Content='{"schema":1,"repository":"other/repo","rows":[]}'} }
             @{Content=$snapshot}

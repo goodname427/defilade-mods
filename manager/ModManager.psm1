@@ -232,6 +232,14 @@ function Test-GameVersions($Rule,$Current) {
     return $Current -cin ($Rule -split ' \|\| ')
 }
 
+function Get-EditionId($Value) {
+    # Godot round-trips JSON integers as 5246700.0. Windows PowerShell
+    # preserves the decimal scale, so comparing interpolated strings fails.
+    $id = [Convert]::ToString($Value, [Globalization.CultureInfo]::InvariantCulture)
+    if ($id -cmatch '\A(5246700|5592220)(?:\.0+)?\z') { return $Matches[1] }
+    return ''
+}
+
 function Assert-ModBuild($Manifest,[string]$Hash,$Runtime = $null,[switch]$ReleaseRow) {
     if ($Manifest.id -and $Manifest.id -in @($script:Migration.retired_builds.$Hash)) { throw "Retired for this game build: $($Manifest.id)" }
     $hasRule = if ($Manifest -is [System.Collections.IDictionary]) { $Manifest.Contains('game_versions') } else { $null -ne $Manifest.PSObject.Properties['game_versions'] }
@@ -245,7 +253,8 @@ function Assert-ModBuild($Manifest,[string]$Hash,$Runtime = $null,[switch]$Relea
             $app = $Runtime.game_app_id
             $version = $Runtime.game_version
         }
-        if ($app -in 5246700,5592220 -and "$($Manifest.game_app_id)" -ceq "$app" -and (Test-GameVersions $Manifest.game_versions $version)) { return }
+        $edition = Get-EditionId $app
+        if ($edition -and (Get-EditionId $Manifest.game_app_id) -ceq $edition -and (Test-GameVersions $Manifest.game_versions $version)) { return }
     } elseif ($ReleaseRow) {
         if ($Hash -in @($Manifest.builds)) { return }
     } elseif ($Hash -in @(Get-ModBuilds $Manifest)) { return }
@@ -1090,7 +1099,7 @@ function Select-ReleaseRows($Repository,$Releases,$Query,[switch]$History) {
 
 function Get-PublicCatalog($Repository,$Query,[switch]$History) {
     # Only the official repository publishes this snapshot. Never switch repositories on error.
-    $uri = "https://raw.githubusercontent.com/$Repository/master/release-catalog.json"
+    $uri = "https://raw.githubusercontent.com/$Repository/master/release-catalog.json?manager=$($script:Catalog.version)"
     $response = Invoke-WebRequest -Uri $uri -UseBasicParsing -TimeoutSec 12 -Headers @{'User-Agent'='Defilade-Mod-Manager'}
     $raw = if ($response.Content -is [byte[]]) { $script:Utf8.GetString($response.Content) } else { $response.Content }
     $catalog = $raw | ConvertFrom-Json
@@ -1297,7 +1306,7 @@ function Install-DefiladeBatch([string]$GamePath, $Assets, $Archives, [int]$Menu
             if (-not $gameHash) { $gameHash = Get-GameBuild $game }
             if ($fromRelease) {
                 Assert-ModBuild $entry $gameHash $Runtime -ReleaseRow
-                if ($entry.game_versions -and ($manifest.game_versions -cne $entry.game_versions -or $manifest.game_app_id -ne $entry.game_app_id)) {
+                if ($entry.game_versions -and ($manifest.game_versions -cne $entry.game_versions -or (Get-EditionId $manifest.game_app_id) -cne (Get-EditionId $entry.game_app_id))) {
                     throw "Release compatibility differs from the downloaded manifest: $($entry.id)"
                 }
             }
