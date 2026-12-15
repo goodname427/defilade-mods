@@ -10,21 +10,17 @@ var _selected: Node
 var _option := 0
 var _dirty := true
 var _starting := false
-var _rosters: Node
+var room: CanvasLayer
+var _hosting := false
 
 func _ready() -> void:
 	var build: Dictionary = load("res://scripts/core/build_stamp.gd").get_script_constant_map()
 	if build.get("VERSION") != "0.1.238" or build.get("STAMP") != "15 Dec 13:13":
 		return
 	process_mode = Node.PROCESS_MODE_ALWAYS
+	room = preload("room.gd").new()
+	add_child(room)
 	Engine.set_meta(SERVICE, self)
-
-
-func register_roster(title: String, folder: String, slots: Dictionary) -> void:
-	if not _rosters:
-		_rosters = preload("rosters.gd").new()
-		add_child(_rosters)
-	_rosters.call("register", title, folder, slots)
 
 
 func _exit_tree() -> void:
@@ -33,7 +29,7 @@ func _exit_tree() -> void:
 
 
 func register(id: StringName, host: Node, titles: Array[String]) -> void:
-	if host.has_method("launch_solo"):
+	if host.has_method("launch_solo") or host.has_method("launch_room"):
 		_providers[id] = {"host": host, "titles": titles}
 		_dirty = true
 
@@ -62,6 +58,9 @@ func _process(_delta: float) -> void:
 		_dirty = true
 		var single: Control = menu.get("_single_page")
 		single.visibility_changed.connect(_restore.bind(single))
+		var main: Control = menu.get("_main_page")
+		main.visibility_changed.connect(_restore.bind(main))
+		room.attach(menu, _choose)
 	if _dirty:
 		_rebuild()
 
@@ -77,9 +76,10 @@ func _rebuild() -> void:
 	var skirmish: Button = _menu.get("_play_btn")
 	var column := skirmish.get_parent().get_parent()
 	var columns := [column] if column == single else column.get_parent().get_children()
+	room.refresh(_providers)
 	for data: Dictionary in _providers.values():
 		var host: Node = data.host
-		if not is_instance_valid(host):
+		if not is_instance_valid(host) or not host.has_method("launch_solo"):
 			continue
 		for index in data.titles.size():
 			var action := _choose.bind(host, index + 1, data.titles[index])
@@ -106,10 +106,11 @@ func _rebuild() -> void:
 
 # Only the custom flow replaces controls. Keep the native play signal, seat
 # configuration, skirmish rules and every original mode button intact.
-func _choose(host: Node, option: int, title: String) -> void:
+func _choose(host: Node, option: int, title: String, hosting := false) -> void:
 	if not is_instance_valid(host) or int(load("res://scripts/core/net.gd").get("role")) != 0:
 		return
 	_selected = host
+	_hosting = hosting
 	_option = option
 	_menu.call("_on_play")
 	var page: VBoxContainer = _menu.get("_side_page")
@@ -125,13 +126,17 @@ func _choose(host: Node, option: int, title: String) -> void:
 	_custom.add_theme_constant_override("separation", 10)
 	page.add_child(_custom)
 	var style := load("res://scripts/ui/menu_style.gd") as Script
+	if _hosting:
+		_custom.add_child(style.call("heading", "扩展联机  /  " + title))
+		_custom.add_child(style.call("hint", host.call("room_hint")))
 	if host.has_method("setup_options"):
-		_custom.add_child(style.call("heading", title))
+		if not _hosting:
+			_custom.add_child(style.call("heading", title))
 		var scroll := ScrollContainer.new()
 		scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
 		scroll.follow_focus = true
 		_custom.add_child(scroll)
-		var settings: Control = host.call("setup_options")
+		var settings: Control = host.call("setup_room_options") if _hosting and host.has_method("setup_room_options") else host.call("setup_options")
 		settings.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		scroll.add_child(settings)
 		# Render the scenario controls in the same type and colours as game options.
@@ -157,7 +162,7 @@ func _choose(host: Node, option: int, title: String) -> void:
 	var actions := HBoxContainer.new()
 	_custom.add_child(actions)
 	var parts := load("res://scripts/ui/lobby_parts.gd") as Script
-	var start: Button = parts.call("plate", "开始对局", true, _start, 252.0)
+	var start: Button = parts.call("plate", "创建房间" if _hosting else "开始对局", true, _start, 252.0)
 	start.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	actions.add_child(start)
 	var back: Button = parts.call("plate", "返回", false, Callable(_menu, "_close_side"), 96.0)
@@ -176,6 +181,7 @@ func _restore(single: Control) -> void:
 			child.visible = _saved[child]
 	_saved.clear()
 	if is_instance_valid(_custom):
+		_custom.hide()
 		_custom.queue_free()
 		_custom = null
 	_selected = null
@@ -186,6 +192,9 @@ func _start() -> void:
 		return
 	var map := int(_menu.get("map_idx"))
 	if _menu.call("size_locked", map, int(_menu.get("map_size"))):
+		return
+	if _hosting:
+		room.create(_selected, _option, map, _menu)
 		return
 	_starting = true
 	await _selected.call("launch_solo", _option, map, _menu)

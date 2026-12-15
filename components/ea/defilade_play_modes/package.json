@@ -1,11 +1,11 @@
 {
   "metadata": {
     "id": "defilade_play_modes",
-    "version": "1.3.0",
+    "version": "1.4.0",
     "game_sha256": "e3c1729890c5a114df2a3c3455e533b1d5d481d12423d3271c1580c125f6d599",
-    "title": "单人玩法扩展",
+    "title": "玩法扩展",
     "maintainer": "goodname427",
-    "description": "为独立玩法添加原生单人卡片。RTS 遭遇战、前线等原版玩法及胜利规则保持原样。",
+    "description": "单人及多人玩法的基础框架。提供原版地图、对局设置与扩展联机入口。另装玩法模组后显示相应入口。",
     "credits": [
       "VannilaCat（香草的萌物主）"
     ],

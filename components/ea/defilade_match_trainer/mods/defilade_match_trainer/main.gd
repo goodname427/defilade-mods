@@ -1,6 +1,14 @@
 extends CanvasLayer
-## Solo skirmishes only. Never register commands on the network session.
+## Solo simulator or an explicitly selected two-player training room.
+# Shared by solo and training. Leave room for the native two-player roster.
+const ENTRY_POSITION := Vector2(104, 224)
 const ACTIONS := {"small": "补给 +250", "large": "补给 +1000", "men": "人力补至上限", "tickets": "己方票数 +50"}
+const MODE := &"defilade_match_trainer"
+const TITLES: Array[String] = ["RTS 双人训练"]
+var _modes: Node
+var _room_session: Node
+var _training_cfg: RefCounted
+var _title: Label
 var _split: Script
 var _multi: Script
 var _net: Script
@@ -30,7 +38,7 @@ func _ready() -> void:
 	_replay = load("res://scripts/core/replay_play.gd")
 	_rts = load("res://scripts/core/match_config.gd").get_script_constant_map().Mode.RTS
 	_child = bool(_split.get("is_child"))
-	if not _child and DisplayServer.get_name() == "headless":
+	if _multi.get("child"):
 		return
 	process_mode = Node.PROCESS_MODE_ALWAYS
 	layer = 62
@@ -47,18 +55,23 @@ func _build_ui() -> void:
 	_entry.name = "SoloTrainer"
 	add_child(_entry)
 	# Keep clear of both the top menu and the vertical squad shortcuts.
-	_entry.position = Vector2(104, 54)
+	_entry.position = ENTRY_POSITION
 	_entry.tooltip_text = "单人遭遇战 · 当前玩家席位"
 	_entry.hide()
 	_panel = PanelContainer.new()
 	_panel.name = "SoloTrainerPanel"
 	style.call("pane_panel", _panel, 14.0)
+	var surface := _panel.get_theme_stylebox("panel").duplicate() as StyleBoxFlat
+	if surface:
+		surface.bg_color.a = 0.94
+		_panel.add_theme_stylebox_override("panel", surface)
 	add_child(_panel)
-	_panel.position = Vector2(104, 94)
+	_panel.position = ENTRY_POSITION + Vector2(0, 40)
 	var box := VBoxContainer.new()
 	box.add_theme_constant_override("separation", 6)
 	_panel.add_child(box)
-	box.add_child(style.call("heading", "单人训练  /  当前席位"))
+	_title = style.call("heading", "单人训练  /  当前席位")
+	box.add_child(_title)
 	for key: String in ACTIONS:
 		var button: Button = style.call("item", ACTIONS[key], 260.0, true)
 		button.pressed.connect(_request.bind(key))
@@ -75,13 +88,60 @@ func _build_ui() -> void:
 	_entry.pressed.connect(func(): _panel.visible = not _panel.visible)
 
 
+func room_version() -> String:
+	return "1.2.0"
+
+
+func room_hint() -> String:
+	return "双人训练  /  房主使用修改器，双方获得相同加成"
+
+
+func opposed() -> bool:
+	return true
+
+
+func room_prepare(session: Node) -> bool:
+	_room_session = session
+	return true
+
+
+func room_close() -> void:
+	_training_cfg = null
+	_room_session = null
+
+
+func launch_room(room: Node, seats: Dictionary) -> bool:
+	if not _net.call("is_host") or seats.size() != 2 or room != _modes.room:
+		return false
+	var game := get_tree().current_scene
+	var config: Script = load("res://scripts/core/match_config.gd")
+	var cfg: RefCounted = config.new()
+	cfg.mode = _rts
+	cfg.versus = true
+	cfg.rts_fog = true
+	cfg.set_seats(2, 1)
+	if not room.call("configure_match_map", cfg, 2):
+		return false
+	cfg.map_seed = randi_range(1, 999999)
+	_training_cfg = cfg
+	await game.call("net_build_match", cfg)
+	return is_instance_valid(game) and is_instance_valid(game.get("supply")) and game.get("cfg") == cfg
+
+
+func _training(g: Node) -> bool:
+	return not _child and is_instance_valid(_room_session) and _net.get("session") == _room_session \
+		and _net.call("is_host") and _training_cfg != null and g.get("cfg") == _training_cfg \
+		and _room_session.clients.size() == 1 and not _room_session.watching \
+		and _room_session.clients.values()[0].stage == _net.get_script_constant_map().Stage.LIVE
+
+
 func _allowed(g: Node) -> bool:
 	if not is_instance_valid(g) or not g.has_method("net_build_match") or g.get("_menu_backdrop") or g.get("match_over"):
 		return false
 	if _multi.get("child") or _replay.get("active") or not is_instance_valid(g.get("supply")):
 		return false
 	var cfg: Object = g.get("cfg")
-	if cfg == null or cfg.mode != _rts or cfg.spectator or cfg.versus or cfg.infantry or cfg.auto_battle or cfg.backdrop or cfg.has_meta(&"defilade_zombie_survival"):
+	if cfg == null or cfg.mode != _rts or cfg.spectator or (cfg.versus and not _training(g)) or cfg.infantry or cfg.auto_battle or cfg.backdrop or cfg.has_meta(&"defilade_zombie_survival"):
 		return false
 	var split: Node = _split.get("i")
 	if not is_instance_valid(split):
@@ -91,7 +151,7 @@ func _allowed(g: Node) -> bool:
 	var cmd: Node = g.get("command")
 	if not is_instance_valid(cmd) or cmd.get("spectating") or cmd.get("out_watching"):
 		return false
-	return bool(_split.call("single_player")) and is_instance_valid(g.get("hud")) and g.get("hud").visible
+	return (_training(g) or bool(_split.call("single_player"))) and is_instance_valid(g.get("hud")) and g.get("hud").visible
 
 
 func _process(_delta: float) -> void:
@@ -99,6 +159,10 @@ func _process(_delta: float) -> void:
 	if now < _next:
 		return
 	_next = now + 150
+	if not _child and not is_instance_valid(_modes) and Engine.has_meta(&"defilade_play_modes"):
+		_modes = Engine.get_meta(&"defilade_play_modes")
+		if "room" in _modes:
+			_modes.call("register", MODE, self, TITLES)
 	var game := get_tree().current_scene
 	if not _allowed(game):
 		if not _child:
@@ -124,6 +188,9 @@ func _process(_delta: float) -> void:
 		_pending = 0
 		if not _child:
 			_panel.hide()
+			_title.text = "双人训练  /  同时发给双方" if _training(game) else "单人训练  /  当前席位"
+			_entry.tooltip_text = _title.text
+			_buttons.tickets.text = "双方票数 +50" if _training(game) else ACTIONS.tickets
 			_status.text = "更改仅在本局生效"
 	if _child:
 		if not FileAccess.file_exists(_channel + ".request"):
@@ -171,10 +238,16 @@ func _request(key: String) -> void:
 
 
 func _apply(g: Node, key: String) -> String:
-	if not _allowed(g) or (not _child and int(_net.get("role")) != 0):
+	if not _allowed(g) or (not _child and int(_net.get("role")) != 0 and not _training(g)):
 		return "当前对局不支持修改"
+	if _training(g):
+		return "我方  " + _grant(g, key, 0, 0) + "\n对方  " + _grant(g, key, 1, 0)
 	var team := int(_split.get("seat_team") if _child else g.get("player_team"))
 	var seat := int(_split.get("seat_force") if _child else g.get("player_force"))
+	return _grant(g, key, team, seat)
+
+
+func _grant(g: Node, key: String, team: int, seat: int) -> String:
 	var supply: Node = g.get("supply")
 	if team < 0 or team >= int(g.get("cfg").teams) or seat < 0 or (supply.split(team) and seat >= supply.forces_of(team)):
 		return "没有可用的玩家席位"
@@ -229,4 +302,6 @@ func _cleanup() -> void:
 
 
 func _exit_tree() -> void:
+	if is_instance_valid(_modes) and "room" in _modes:
+		_modes.call("unregister", MODE, self)
 	_cleanup()

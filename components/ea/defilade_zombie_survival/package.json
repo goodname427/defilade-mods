@@ -1,7 +1,7 @@
 {
   "metadata": {
     "id": "defilade_zombie_survival",
-    "version": "0.15.0",
+    "version": "0.16.0",
     "title": "僵尸求生",
     "maintainer": "goodname427",
     "credits": [
@@ -18,6 +18,9 @@
     "requires": [
       "defilade_play_modes"
     ],
-    "description": "单人独立玩法，支持自定义尸潮、环境与开局资源。需先安装单人玩法扩展。"
+    "description": "基于玩法扩展 1.4.0。单人或合作防守，支持自定义地图、尸潮与开局资源。",
+    "minimum_versions": {
+      "defilade_play_modes": "1.4.0"
+    }
   }
 }
