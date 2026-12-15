@@ -45,6 +45,18 @@ var _arms: Array[Node3D] = []
 var _forearms: Array[Node3D] = []
 var _legs: Array[Node3D] = []
 var _shins: Array[Node3D] = []
+const Uniform := preload("infected_rig.gd")
+var _uniform: RefCounted
+var _face_detail: Node3D
+var _torso_detail: Node3D
+var _speed:=0.0
+var _gesture:=Vector4.ZERO
+var _leg_weight:=0.0
+var _floor_weight:=0.0
+var _breathing:=0.0
+var _elapsed:=0.0
+var _travel:=0.0
+var _travel_time:=0.0
 var _previous: Vector3
 var _phase := 0.0
 var _action: int = Action.NONE
@@ -114,15 +126,36 @@ func _build(body: Node3D, variant: int) -> void:
 		coat=Color(["#738891","#d2a74d","#333f47","#833746","#849441","#896452","#593e39","#6f2424","#ada47f","#484456"][_role-5])
 	var b:=Builder.new()
 	var key:="walker%d_"%variant
-	_hips=_joint(self,Vector3(0,.89,0))
-	if b.begin(_hips,"hips%d"%k):
-		b.form(Vector3.ZERO,[[-.13,.16,.12,0],[-.05,.21,.14,0],[.09,.19,.135,0],[.15,.16,.11,0]],trouser,10,.035)
-		b.form(Vector3.ZERO,[[.056,.204,.145,0],[.11,.198,.14,0]],LEATHER,10)
-		b.box(Vector3(0,.08,-.146),Vector3(.075,.045,.015),METAL)
-		b.finish()
-	_chest=_joint(_hips,Vector3(0,.095,0))
-	if b.begin(_chest,key+"coat"):
-		_coat(b,k,coat,skin)
+	_hips=_joint(self,Vector3(0,.937,.037))
+	_chest=_joint(_hips,Vector3(0,.082,-.019))
+	_head=_joint(_chest,Vector3(0,.526,-.056))
+	_face_detail=_head
+	_torso_detail=_chest
+	for side:float in [-1.0,1.0]:
+		var arm:=_joint(_chest,Vector3(side*.209,.426,.052))
+		var fore:=_joint(arm,Vector3(0,-.258,0))
+		var leg:=_joint(_hips,Vector3(side*.102,-.063,-.064))
+		var shin:=_joint(leg,Vector3(0,-.335,0))
+		_arms.append(arm)
+		_forearms.append(fore)
+		_legs.append(leg)
+		_shins.append(shin)
+		if _role==T.CLIMBER: arm.scale.y=1.24
+		if _role==T.BREAKER and side>0:arm.scale=Vector3(1.36,1.23,1.36)
+	var rig:=Uniform.new()
+	var source:=body.get("_model") as Node3D
+	var appearance:=Uniform.appearance(self,source,variant)
+	if rig.bind(self,appearance,coat,k) or (source!=appearance and rig.bind(self,source,coat,k)):
+		_uniform=rig
+		key="infected%d_"%variant
+		scale*=1.09
+		_face_detail=_joint(self,Vector3(0,1.58,0))
+		_torso_detail=_joint(self,Vector3(0,1.02,0))
+	else:
+		_fallback(b,k,coat,skin,trouser,key)
+	if (not _uniform or _role not in [T.WALKER,T.RUNNER,T.CRAWLER,T.TURNED,T.LARVA]) and b.begin(_torso_detail,key+"coat"):
+		if not _uniform:
+			b.form(Vector3.ZERO,[[.393,.123,.103,.026],[.47,.103,.092,.012],[.539,.075,.08,-.053],[.593,.061,.064,-.07]],skin.darkened(.28),12,.05)
 		_mutation(b,skin,coat)
 		if _role in [T.SPITTER,T.BROOD,T.CALLER,T.KING,T.GIANT]:
 			for j in 6:
@@ -149,26 +182,21 @@ func _build(body: Node3D, variant: int) -> void:
 			b.form(Vector3(0,.1,-.013),[[0,.19,.184,0],[.18,.23,.194,0],[.29,.2,.16,0]],Color("#673129"),11,.08)
 		if _role==2:
 			b.form(Vector3(0,.5,-.065),[[-.065,.098,.109,-.02],[.008,.091,.107,-.044],[.076,.081,.071,-.025]],BRUISE,12)
-		elif _role==4:
-			b.box(Vector3(0,.255,.17),Vector3(.32,.39,.165),Color("#414836"))
-			for side in [-1,1]:
-				b.box(Vector3(side*.13,.26,-.165),Vector3(.062,.4,.052),LEATHER)
-				b.box(Vector3(side*.095,.175,-.208),Vector3(.15,.16,.069),Color("#454837"))
 		b.finish()
-	_head=_joint(_chest,Vector3(0,.515,-.072))
-	if b.begin(_head,key+"face"):
-		_face(b,k if _role in [0,1,3,4] else 4,skin,coat)
-		if _role in [T.RUNNER,T.CLIMBER,T.KING,T.GIANT,T.BROOD,T.CALLER]:
+	if b.begin(_face_detail,key+"face"):
+		if _uniform:_infection(b,k,skin)
+		else:_face(b,k if _role in [0,1,3,4] else 4,skin,coat)
+		if not _uniform and _role in [T.RUNNER,T.CLIMBER,T.KING,T.GIANT,T.BROOD,T.CALLER]:
 			for side:float in [-1,1]:
 				var root:=Vector3(side*.079,.10,-.102)
 				b.rod(root,root+Vector3(side*.009,-.092,-.081),.026,BRUISE.darkened(.17))
 				for i in 3:
 					var tooth:=root+Vector3(.005*side,-i*.026,-i*.021)
 					b.rod(tooth,tooth+Vector3(-side*.029,-.019,-.021),.012,IVORY)
-		if _role==T.ARMOR:
+		if not _uniform and _role==T.ARMOR:
 			b.form(Vector3.ZERO,[[.09,.144,.163,0],[.19,.142,.151,0],[.26,.091,.09,0]],Color("#35454b"))
 			b.box(Vector3(0,.11,-.146),Vector3(.235,.084,.026),Color("#925943"))
-		if _role==T.HUNTER:
+		if not _uniform and _role==T.HUNTER:
 			b.form(Vector3.ZERO,[[-.04,.162,.118,.054],[.1,.155,.133,.052],[.24,.136,.144,0],[.29,.07,.105,.02]],coat.darkened(.18))
 		if _role==T.KING:
 			for i in 7:
@@ -179,21 +207,53 @@ func _build(body: Node3D, variant: int) -> void:
 		if _role==T.SPITTER:
 			b.oval(Vector3(0,.014,-.112),Vector3(.12,.083,.064),Color("#b7d64d"))
 		b.finish()
-	_jaw=_joint(_head,Vector3(0,.064,-.031))
-	if b.begin(_jaw,"jaw%d"%(variant%4)):
+	_jaw=_joint(_face_detail,Vector3(0,.064,-.031))
+	if _uniform:
+		_jaw.position=Vector3(0,.004,-.088)
+		if b.begin(_jaw,"mandible"):
+			_mandible(b)
+			b.finish()
+	elif b.begin(_jaw,"jaw%d"%(variant%4)):
 		b.form(Vector3.ZERO,[[-.068,.043,.029,-.043],[-.05,.067,.047,-.045],[-.019,.076,.065,-.033]],skin.darkened(.26))
 		b.oval(Vector3(0,-.017,-.055),Vector3(.055,.019,.043),BRUISE)
 		for i in 5:
 			b.box(Vector3(-.032+.016*i,-.003,-.092+.004*absf(i-2)),Vector3(.012,.015,.013),IVORY)
 		b.finish()
-	for side:float in [-1.0,1.0]:
-		var arm:=_joint(_chest,Vector3(side*.238,.41,0))
-		var fore:=_joint(arm,Vector3(side*.031,-.293,0))
-		_arms.append(arm)
-		_forearms.append(fore)
-		var short_sleeve:bool=k==3 or side==(-1 if variant%2==1 else 1)
-		if _role==T.CLIMBER: arm.scale.y=1.35
-		if _role==T.BREAKER and side>0:arm.scale=Vector3(1.55,1.33,1.55)
+	_hide_meshes(body.get("_model") as Node3D)
+	var proxy:=body.get("_body") as MeshInstance3D
+	if is_instance_valid(proxy):proxy.layers=0
+	_voice=AudioStreamPlayer3D.new()
+	_voice.max_distance=110.0
+	_voice.unit_size=23.0
+	_voice.max_db=-7.0
+	_voice.bus=sfx_bus
+	_voice.position.y=1.4
+	add_child(_voice)
+	_accent=AudioStreamPlayer3D.new()
+	_accent.unit_size=16.0
+	_accent.max_db=-10.0
+	_accent.bus=sfx_bus
+	_accent.max_distance=80.0
+	add_child(_accent)
+
+
+func _fallback(b:RefCounted,k:int,coat:Color,skin:Color,trouser:Color,key:String)->void:
+	if b.begin(_hips,"hips%d"%k):
+		b.form(Vector3.ZERO,[[-.13,.16,.12,0],[-.05,.21,.14,0],[.09,.19,.135,0],[.15,.16,.11,0]],trouser,10,.035)
+		b.form(Vector3.ZERO,[[.056,.204,.145,0],[.11,.198,.14,0]],LEATHER,10)
+		b.box(Vector3(0,.08,-.146),Vector3(.075,.045,.015),METAL)
+		b.finish()
+	if b.begin(_chest,key+"civilian"):
+		_coat(b,k,coat,skin)
+		b.finish()
+	for limb in 2:
+		var side:=float(2*limb-1)
+		var arm:=_arms[limb]
+		var fore:=_forearms[limb]
+		fore.position=Vector3(.031*side,-.293,0)
+		var leg:=_legs[limb]
+		var shin:=_shins[limb]
+		var short_sleeve:bool=k==3 or side==(-1 if _variant%2==1 else 1)
 		if b.begin(arm,key+"arm"+str(side)):
 			b.form(Vector3.ZERO,[[-.31,.058,.06,0,.03*side],[-.206,.069,.071,0,.027*side],[-.10,.08,.083,0,.021*side],[.008,.096,.103,0],[.072,.062,.074,0],[.087,.032,.034,0]],skin if short_sleeve else coat.darkened(.12),9,.055)
 			var hem:float=-.162 if short_sleeve else -.252
@@ -223,41 +283,24 @@ func _build(body: Node3D, variant: int) -> void:
 				b.rod(knuckle,knuckle+Vector3(-.026*side,-.016,-.006),.014,skin.darkened(.20))
 			b.rod(Vector3(0,-.27,-.055),Vector3(-.04*side,-.31,-.102),.025,skin)
 			b.finish()
-		var leg:=_joint(_hips,Vector3(side*.109,-.02,0))
-		var shin:=_joint(leg,Vector3(0,-.409,0))
-		_legs.append(leg)
-		_shins.append(shin)
 		if b.begin(leg,"leg%d"%k+str(side)):
-			b.form(Vector3.ZERO,[[-.445,.081,.09,0],[-.374,.087,.108,-.009],[-.302,.094,.101,0],[-.17,.107,.119,0],[-.035,.111,.13,0],[.05,.092,.105,0]],trouser,10,.045)
+			b.form(Vector3.ZERO,[[-.37,.081,.09,0],[-.33,.087,.108,-.009],[-.302,.094,.101,0],[-.17,.107,.119,0],[-.035,.111,.13,0],[.05,.092,.105,0]],trouser,10,.045)
 			b.box(Vector3(side*.094,-.19,0),Vector3(.049,.14,.14),trouser.lightened(.07))
 			b.box(Vector3(side*.11,-.14,0),Vector3(.034,.046,.151),trouser.darkened(.18))
 			if side<0:
-				b.oval(Vector3(0,-.37,-.104),Vector3(.059,.043,.012),DARK)
-				b.rod(Vector3(-.06,-.392,-.11),Vector3(.052,-.372,-.11),.012,IVORY.darkened(.32))
+				b.oval(Vector3(0,-.31,-.104),Vector3(.059,.043,.012),DARK)
+				b.rod(Vector3(-.06,-.322,-.11),Vector3(.052,-.302,-.11),.012,IVORY.darkened(.32))
 			b.finish()
 		if b.begin(shin,"shin%d"%k):
 			b.form(Vector3.ZERO,[[-.328,.076,.078,0],[-.286,.095,.09,0],[-.233,.078,.084,.007],[-.137,.093,.103,.021],[-.027,.085,.087,0],[.024,.075,.077,0]],trouser,9,.07)
-			b.form(Vector3.ZERO,[[-.419,.088,.161,-.064],[-.376,.091,.164,-.06],[-.335,.08,.134,-.04],[-.29,.074,.083,0],[-.247,.077,.081,0]],LEATHER,10)
-			b.form(Vector3.ZERO,[[-.434,.092,.172,-.064],[-.407,.092,.17,-.064]],DARK)
-			for i in 3:
-				b.box(Vector3(0,-.282-.021*i,-.083-.019*i),Vector3(.102,.012,.021),METAL.darkened(.30))
+			b.form(Vector3.ZERO,[[-.41,.077,.08,0],[-.29,.081,.088,0]],LEATHER)
 			b.finish()
-	_hide_meshes(body.get("_model") as Node3D)
-	var proxy:=body.get("_body") as MeshInstance3D
-	if is_instance_valid(proxy):proxy.layers=0
-	_voice=AudioStreamPlayer3D.new()
-	_voice.max_distance=110.0
-	_voice.unit_size=23.0
-	_voice.max_db=-7.0
-	_voice.bus=sfx_bus
-	_voice.position.y=1.4
-	add_child(_voice)
-	_accent=AudioStreamPlayer3D.new()
-	_accent.unit_size=16.0
-	_accent.max_db=-10.0
-	_accent.bus=sfx_bus
-	_accent.max_distance=80.0
-	add_child(_accent)
+		if b.begin(_joint(shin,Vector3(0,-.439,0)),"boot%d"%k):
+			b.form(Vector3(0,.334,0),[[-.419,.088,.161,-.064],[-.376,.091,.164,-.06],[-.335,.08,.134,-.04],[-.29,.074,.083,0],[-.247,.077,.081,0]],LEATHER,10)
+			b.form(Vector3(0,.334,0),[[-.434,.092,.172,-.064],[-.407,.092,.17,-.064]],DARK)
+			for i in 3:
+				b.box(Vector3(0,.052-.021*i,-.083-.019*i),Vector3(.102,.012,.021),METAL.darkened(.30))
+			b.finish()
 
 
 func _mutation(b:RefCounted,skin:Color,coat:Color) -> void:
@@ -291,7 +334,7 @@ func _mutation(b:RefCounted,skin:Color,coat:Color) -> void:
 				for j in 4:
 					var a:=Vector3((.08+j*.044)*sign_x,.402,.10)
 					b.form(a,[[0,.073,.081,0],[.14,.043,.042,.072],[.19+j*.034,.004,.012,.18]],BRUISE if _role==T.KING else IVORY.darkened(.24),6)
-				if _role==T.KING:
+				if _role==T.KING and sign_x>0:
 					b.form(Vector3(0,.06,.15),[[-.48,.35,.06,.17],[-.18,.285,.048,.105],[.35,.29,.075,.04]],coat,10,.37)
 			T.SPITTER,T.BROOD:
 				var ink:=Color("#bbd24d") if _role==T.SPITTER else Color("#dd743b")
@@ -340,6 +383,48 @@ func _coat(b:RefCounted,k:int,coat:Color,skin:Color)->void:
 		b.oval(Vector3(-.083+x,.409-i*.017,-.154+x*.16),Vector3(.025+.02*cos(i),.035,.012),BRUISE.darkened(i*.027),Vector3(0,0,.5))
 	for i in 5:
 		b.rod(Vector3(-.16,.326-i*.026,.134),Vector3(.03,.401-i*.026,.18),.013,BRUISE if i%2==0 else dark)
+
+
+func _infection(b:RefCounted,k:int,skin:Color)->void:
+	# A split mask, asymmetric fungal fans and fine branching seams. All offsets
+	# are in head space, so each growth follows turns and recoil.
+	var side:=1.0 if _variant%2==0 else -1.0
+	var crust:=Color(["#a15a39","#b49059","#965538","#85684b","#a17b62"][k])
+	var root:=Color("#462021")
+	var exposed:=Color("#884338")
+	b.form(Vector3.ZERO,[[-.06,.036,.022,-.087],[-.032,.062,.032,-.098],[.001,.064,.027,-.105],[.026,.036,.018,-.109]],root,11,.12)
+	b.oval(Vector3(0,-.016,-.128),Vector3(.042,.03,.012),Color("#211518"))
+	for i in 7:
+		var x:=(i-3)*.0103
+		var h:=.011+.007*sin(i*5.1)
+		b.form(Vector3(x,.004,-.139+absf(x)*.26),[[-h,.002,.003,-.003],[.002,.005,.005,0],[.009,.004,.004,.005]],IVORY.darkened(.16+.07*cos(i)),5)
+	for sign_x:float in [-1,1]:
+		for i in 3:
+			var a:=Vector3(sign_x*(.031+i*.008),.02,-.116+i*.005)
+			b.form(a,[[-.064,.004,.005,-.006,.006*sign_x],[-.031,.007,.008,-.012,.015*sign_x],[.004,.009,.008,0],[.022,.003,.004,.008]],exposed.darkened(i*.16),6,.12)
+	var count:=5+k%3 if _role!=T.TURNED else 3
+	for i in count:
+		var f:=float(i)/count
+		var a:=Vector3(side*(.052+.048*f),-.019+f*.135,-.085+f*.034)
+		var radius:=(.032+.014*cos(i*2.45+k))*(1.17 if _role==T.RUNNER else 1.0)
+		var tilt:=Vector3(.46*sin(i*3.7)-.66,.42*side,-side*(.55+.34*cos(i)))
+		var axis:=Basis.from_euler(tilt)
+		b.form(a,[[-.024,.014,.011,.009],[.003,radius,.029,0],[.027,radius*1.14,.021,-.014],[.046,radius*.88,.009,-.029]],crust.darkened(.29+.22*sin(i)),9,.17,tilt)
+		b.form(a+axis*Vector3(0,.043,-.027),[[-.004,radius*.94,.011,0],[.001,radius*.91,.01,-.001],[.008,radius*.58,.004,-.006]],crust.lerp(skin,.32),9,.07,tilt)
+	for i in 5:
+		var start:=Vector3(side*(.053+.008*i),.033+.018*i,-.11+.011*i)
+		var end:=start+Vector3(-.029*side,.014,-.014)
+		b.rod(start,end,.005,root)
+		b.rod(end,end+Vector3(side*-.024,.023,-.003),.003,exposed)
+
+
+func _mandible(b:RefCounted)->void:
+	b.form(Vector3.ZERO,[[-.061,.021,.019,-.006],[-.051,.042,.027,-.019],[-.037,.051,.029,-.023],[-.027,.042,.017,-.036]],BRUISE.darkened(.31),11,.09)
+	for i in 6:
+		var x:=(i-2.5)*.011
+		b.form(Vector3(x,-.031,-.051+absf(x)*.39),[[0,.005,.006,0],[.008,.004,.005,0],[.016+.005*sin(i*3.6),.002,.002,-.003]],IVORY.darkened(.26),5)
+	for s:float in [-1,1]:
+		b.rod(Vector3(.041*s,-.036,-.028),Vector3(.051*s,.012,.025),.019,BRUISE.darkened(.35))
 
 
 func _face(b:RefCounted,k:int,skin:Color,coat:Color)->void:
@@ -393,39 +478,49 @@ func play(action: int, serial: int) -> void:
 
 
 func _process(delta: float) -> void:
-	if not is_instance_valid(_body):
+	if not is_instance_valid(_body):return
+	if _fallen>=1.0 and (_body.get("dead") or _body.get("downed")):
+		if not global_basis.y.normalized().is_equal_approx(Vector3.UP):
+			global_rotation=Vector3(0,global_rotation.y,0)
 		return
+	_animate(delta)
+	if _uniform and (is_visible_in_tree() or _fallen>0):
+		_uniform.update(self,delta)
+
+
+func _animate(delta: float) -> void:
 	if _body.get("dead") or _body.get("downed"):
-		if _fallen >= 1.0:
-			# Keep a settled body horizontal if the native ragdoll tilts its parent.
-			if not global_basis.y.normalized().is_equal_approx(Vector3.UP):
-				global_rotation = Vector3(0.0, global_rotation.y, 0.0)
-			return
 		_action = Action.NONE
 		if _fallen==0.0:
 			_voice.stop()
 			_sound("hatch" if _role==T.BROOD else ("death2" if _variant%2==0 else "death"),-13.5)
 		_previous = _body.global_position
-		_fallen = move_toward(_fallen, 1.0, delta * 3.0)
-		# Apply a single world-space fall even when the native body also pitches.
-		global_rotation = Vector3(0.0, global_rotation.y, 0.0)
-		_hips.position = Vector3(0,lerpf(0.88,0.17,_fallen),0)
-		_hips.rotation = Vector3.ZERO
-		_jaw.rotation.x = .31
-		_hips.rotation.x = PI * 0.5 * smoothstep(0.0,1.0,_fallen)
-		_hips.rotation.y = (.38 if _variant%2==0 else -.37)*_fallen
-		_hips.position.y+=.07*sin(_fallen*PI)
-		_chest.rotation = Vector3(0.0, 0.0, 0.12)
-		_head.rotation = Vector3(0.04, 0.42, -0.12)
+		_fallen = move_toward(_fallen,1.0,delta*(1.72+.13*(_variant%3)))
+		global_rotation = Vector3(0,global_rotation.y,0)
+		_gesture=Vector4.ZERO
+		_speed=0.0
+		var turn:=1.0 if _variant%2==0 else -1.0
+		var low:=_role in [T.CRAWLER,T.LARVA]
+		var fold:=sin(_fallen*PI)
+		var drop:=smoothstep(.04,.8,_fallen)
+		var settle:=sin(PI*clampf((_fallen-.76)/.24,0,1))
+		_hips.position=Vector3(.07*turn*drop,lerpf(.18 if low else .89,.158,drop)+.025*settle,0)
+		_hips.rotation=Vector3(-1.53 if low else 1.55*smoothstep(.1,.82,_fallen),(.12+.16*(_variant%4))*turn*drop,.12*turn*fold)
+		_chest.scale=Vector3.ONE
+		_chest.rotation=Vector3(-.39*fold+.06*settle,.13*turn,.07*turn)
+		_head.rotation=Vector3(-.16+.38*fold,.47*turn,-.18*turn)
+		_jaw.rotation.x=.27+fold*.26
 		for i in 2:
-			var side := -1.0 if i == 0 else 1.0
-			_arms[i].rotation = Vector3(0.05, 0.0, side * (.41+.17*(_variant%4)+.5*sin(PI*_fallen)))
-			_forearms[i].rotation.x = 0.12
-			_legs[i].rotation = Vector3(0.0, 0.0, side * 0.16)
-			_shins[i].rotation.x = -0.06
+			var side:=float(i*2-1)
+			var bend:=.17+.9*fold if i==_variant%2 else .08+.51*fold
+			_arms[i].rotation=Vector3(.09+.48*fold,0,side*(.39+.15*(_variant%4)+.35*fold))
+			_forearms[i].rotation.x=.05+.48*fold
+			_legs[i].rotation=Vector3(bend,side*.27*drop,side*(.12+.083*(_variant%3)))
+			_shins[i].rotation.x=-1.83*bend
 		return
 	if not is_visible_in_tree():
 		_previous = _body.global_position
+		_speed=0.0
 		return
 	if _fallen > 0.0:
 		_legs[0].rotation.z = 0.0
@@ -434,7 +529,22 @@ func _process(delta: float) -> void:
 	var facing: Vector3 = _body.call("sight_facing")
 	if Vector2(facing.x, facing.z).length_squared() > 0.01:
 		global_rotation.y = lerp_angle(global_rotation.y, atan2(-facing.x, -facing.z), minf(1.0, delta * 12.0))
-	var speed := minf(5.0, _body.global_position.distance_to(_previous) / maxf(0.001, delta))
+	var travel:=_body.global_position-_previous
+	travel.y=0
+	# Accumulate render samples across physics ticks and remote snapshot gaps.
+	var distance:=travel.length()
+	if distance<maxf(.85,delta*12.0):_travel+=distance
+	_travel_time+=delta
+	if _travel_time>=.055:
+		var instant:=minf(7.5,_travel/_travel_time)
+		_speed=lerpf(_speed,instant,1-exp(-_travel_time*10))
+		_travel=0
+		_travel_time=0
+	var speed:=minf(_speed,6.25)
+	_elapsed+=delta
+	_breathing=sin(_elapsed*2.6+_variant)
+	_floor_weight=0.0
+	_leg_weight=0.0
 	_previous = _body.global_position
 	_phase += (1.46 + .11*(_variant%5) + speed*2.93) * delta
 	_time += delta
@@ -464,6 +574,10 @@ func _process(delta: float) -> void:
 		pose.x-=.32
 		pose.y+=.18
 		pose.z+=.15
+	_gesture=_gesture.lerp(pose,1-exp(-delta*32))
+	pose=_gesture
+	if _action==Action.RISE:_floor_weight=1.0-smoothstep(.48,1.08,_time)
+	if _action==Action.CLIMB:_leg_weight=smoothstep(0,.2,_time)*(1-smoothstep(1.0,1.27,_time))
 	if not _impact_played and _action in [Action.BITE, Action.WINDOW, Action.POUND] and _time >= (0.30 if _action == Action.BITE else 0.40):
 		_impact_played = true
 		if _action==Action.POUND and _role in [T.GIANT,T.BREAKER,T.KING]:
@@ -504,6 +618,7 @@ func _process(delta: float) -> void:
 	var limp:=.39+.13*(_variant%4)
 	var lag:=sin(_phase-.73)
 	var drift:=sin(_phase*.47+_variant)
+	_chest.scale=Vector3.ONE
 	var lean:=float((_variant%5)-2)*.069
 	var reach:=clampf(maxf(pose.y,pose.z)*.67,0,1)
 	var rise:=pose.w if _action==Action.RISE else 0.0
@@ -580,6 +695,8 @@ func _process(delta: float) -> void:
 		var flat:=smoothstep(.02,.42,_time)*(1-smoothstep(.81,1.82,_time))
 		var plant:=smoothstep(.06,.34,_time)*(1-smoothstep(1.03,1.66,_time))
 		var knee:=smoothstep(.66,1.13,_time)*(1-smoothstep(1.19,1.78,_time))
+		_floor_weight=flat
+		_leg_weight=maxf(knee,flat)
 		if _time>=.37 and not _impact_played:
 			_impact_played=true
 			_sound("thud",-14.0,true)
@@ -596,6 +713,7 @@ func _process(delta: float) -> void:
 			_shins[i].rotation.x-=knee*1.38
 	elif _action==Action.BRACE and _time<1.06:
 		var crouch:=smoothstep(0,.27,_time)*(1-smoothstep(.78,1.06,_time))
+		_floor_weight=crouch
 		_hips.position.y-=.37*crouch
 		_chest.rotation.x-=.51*crouch
 		for i in 2:
@@ -605,6 +723,7 @@ func _process(delta: float) -> void:
 	elif _action==Action.TRAMPLE and _time<1.17:
 		var vault:=sin(PI*minf(1,_time/.68))
 		var foot:=maxf(0,sin(PI*(_time-.48)/.69))
+		_leg_weight=maxf(vault,foot)
 		_arms[0].rotation.z-=.55*vault
 		_arms[1].rotation.z+=.55*vault
 		_legs[0].rotation.x+=1.04*vault

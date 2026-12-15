@@ -2,7 +2,7 @@ extends RefCounted
 
 # Bake all details of a rigid part into one cached vertex-coloured surface.
 static var cache := {}
-static var paint: StandardMaterial3D
+static var paint: ShaderMaterial
 var st := SurfaceTool.new()
 var key: String
 var node: MeshInstance3D
@@ -16,10 +16,27 @@ func begin(parent: Node3D, id: String) -> bool:
 		node.mesh = cache[key]
 		return false
 	if paint == null:
-		paint = StandardMaterial3D.new()
-		paint.vertex_color_use_as_albedo = true
-		paint.roughness = 0.91
-		paint.cull_mode = BaseMaterial3D.CULL_DISABLED
+		var shader:=Shader.new()
+		shader.code="""
+shader_type spatial;
+render_mode cull_disabled;
+uniform sampler2D grain : repeat_enable, filter_linear_mipmap;
+varying vec3 local_pos;
+void vertex() {
+	local_pos=VERTEX;
+}
+void fragment() {
+	vec2 p=local_pos.xy+local_pos.z*vec2(.72,-.58);
+	float coarse=texture(grain,p*3.8).r;
+	float pores=texture(grain,p*21.0).r;
+	float scar=smoothstep(.43,.73,coarse*.68+pores*.42);
+	ALBEDO=COLOR.rgb*(.39+.63*pores+.78*scar)*mix(vec3(.65,.42,.36),vec3(1.0),scar);
+	ROUGHNESS=mix(.52,.94,scar);
+}
+"""
+		paint=ShaderMaterial.new()
+		paint.shader=shader
+		paint.set_shader_parameter("grain",preload("infected_rig.gd").grain())
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	st.set_material(paint)
 	return true
