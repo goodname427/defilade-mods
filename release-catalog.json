@@ -1,0 +1,272 @@
+{
+    "schema":  1,
+    "repository":  "goodname427/defilade-mods",
+    "rows":  [
+                 {
+                     "id":  "defilade_gameplay_assists",
+                     "version":  "1.1.0",
+                     "builds":  [
+                                    "e3c1729890c5a114df2a3c3455e533b1d5d481d12423d3271c1580c125f6d599"
+                                ],
+                     "minimum_versions":  {
+
+                                          },
+                     "title":  "游戏体验优化",
+                     "description":  "招募卡悬停显示当前阵营的原版用途说明。建造时显示基地与前哨预留区。可在 mod.cfg 单独关闭。",
+                     "release":  "Defilade 抢先体验 0.1.238 · 历史模组 1",
+                     "tag":  "ea-0.1.238-1",
+                     "asset_id":  886119458,
+                     "size":  7964,
+                     "digest":  "78715ca9b990315325a0093954f97152f04aa827fcd6881ba796f52966a9e774",
+                     "repository":  "goodname427/defilade-mods",
+                     "info_asset":  886119042,
+                     "info_digest":  "54e60bbeb8d2466a12a8c18be004ac27dd72637bd1d78ab1c562eba4939767b3"
+                 },
+                 {
+                     "id":  "defilade_manager",
+                     "version":  "1.7.1",
+                     "builds":  [
+
+                                ],
+                     "minimum_versions":  {
+
+                                          },
+                     "title":  "Defilade 模组管理器",
+                     "description":  "",
+                     "release":  "Defilade 模组管理器 v1.7.1 · 在线模组管理",
+                     "tag":  "v1.7.1",
+                     "asset_id":  886297534,
+                     "size":  2868828,
+                     "digest":  "5516af3949ec1a53db54693fc9d0b527fa23fea9fd391887f47560fafed20af2",
+                     "repository":  "goodname427/defilade-mods",
+                     "info_asset":  null,
+                     "info_digest":  {
+
+                                     }
+                 },
+                 {
+                     "id":  "defilade_match_trainer",
+                     "version":  "1.2.0",
+                     "builds":  [
+                                    "e3c1729890c5a114df2a3c3455e533b1d5d481d12423d3271c1580c125f6d599"
+                                ],
+                     "minimum_versions":  {
+
+                                          },
+                     "title":  "对局修改器",
+                     "description":  "单人 RTS 和双人训练房。点左上角「修改器」补给、补人力或加票。联机需双方安装玩法扩展与修改器，房主可为双方发放资源。",
+                     "release":  "Defilade 抢先体验 0.1.238 · 历史模组 2",
+                     "tag":  "ea-0.1.238-2",
+                     "asset_id":  886249445,
+                     "size":  6246,
+                     "digest":  "e5111d75c76b02a31df60e96f30110b66ae60427b4d9535d2f4275d3a7a16354",
+                     "repository":  "goodname427/defilade-mods",
+                     "info_asset":  886249053,
+                     "info_digest":  "def1eafb06547a10cd460fe5a3e21e2599d51a3230e5f423a5530d500b978ef2"
+                 },
+                 {
+                     "id":  "defilade_play_modes",
+                     "version":  "1.4.0",
+                     "builds":  [
+                                    "e3c1729890c5a114df2a3c3455e533b1d5d481d12423d3271c1580c125f6d599"
+                                ],
+                     "minimum_versions":  {
+
+                                          },
+                     "title":  "玩法扩展",
+                     "description":  "单人及多人玩法的基础框架。提供原版地图、对局设置与扩展联机入口。另装玩法模组后显示相应入口。",
+                     "release":  "Defilade 抢先体验 0.1.238 · 历史模组 2",
+                     "tag":  "ea-0.1.238-2",
+                     "asset_id":  886250564,
+                     "size":  8719,
+                     "digest":  "1f70fe5355468cf23624d603918e4a46d55d0cb26ebe6d272bbb745904b95a90",
+                     "repository":  "goodname427/defilade-mods",
+                     "info_asset":  886249921,
+                     "info_digest":  "3ded65db3c3a2e2db834230f11fe20c6bfaed05dc2c61443e43bcda2f12d573a"
+                 },
+                 {
+                     "id":  "defilade_zombie_survival",
+                     "version":  "0.16.0",
+                     "builds":  [
+                                    "e3c1729890c5a114df2a3c3455e533b1d5d481d12423d3271c1580c125f6d599"
+                                ],
+                     "minimum_versions":  {
+                                              "defilade_play_modes":  "1.4.0"
+                                          },
+                     "title":  "僵尸求生",
+                     "description":  "基于玩法扩展 1.4.0。单人或合作防守，支持自定义地图、尸潮与开局资源。",
+                     "release":  "Defilade 抢先体验 0.1.238 · 历史模组 2",
+                     "tag":  "ea-0.1.238-2",
+                     "asset_id":  886251659,
+                     "size":  3395268,
+                     "digest":  "8bffcd0dbab90d3e1f89621c3f087edd55d85bb4382d028f872731c7c5f1412e",
+                     "repository":  "goodname427/defilade-mods",
+                     "info_asset":  886251103,
+                     "info_digest":  "a1e4803fd3bec2652845359d499f56e712e7032bab68d482493be735c2a17f7c"
+                 }
+             ],
+    "history":  [
+                    {
+                        "id":  "defilade_gameplay_assists",
+                        "version":  "1.1.0",
+                        "builds":  [
+                                       "e3c1729890c5a114df2a3c3455e533b1d5d481d12423d3271c1580c125f6d599"
+                                   ],
+                        "minimum_versions":  {
+
+                                             },
+                        "title":  "游戏体验优化",
+                        "description":  "招募卡悬停显示当前阵营的原版用途说明。建造时显示基地与前哨预留区。可在 mod.cfg 单独关闭。",
+                        "release":  "Defilade 抢先体验 0.1.238 · 历史模组 1",
+                        "tag":  "ea-0.1.238-1",
+                        "asset_id":  886119458,
+                        "size":  7964,
+                        "digest":  "78715ca9b990315325a0093954f97152f04aa827fcd6881ba796f52966a9e774",
+                        "repository":  "goodname427/defilade-mods",
+                        "info_asset":  886119042,
+                        "info_digest":  "54e60bbeb8d2466a12a8c18be004ac27dd72637bd1d78ab1c562eba4939767b3"
+                    },
+                    {
+                        "id":  "defilade_manager",
+                        "version":  "1.7.1",
+                        "builds":  [
+
+                                   ],
+                        "minimum_versions":  {
+
+                                             },
+                        "title":  "Defilade 模组管理器",
+                        "description":  "",
+                        "release":  "Defilade 模组管理器 v1.7.1 · 在线模组管理",
+                        "tag":  "v1.7.1",
+                        "asset_id":  886297534,
+                        "size":  2868828,
+                        "digest":  "5516af3949ec1a53db54693fc9d0b527fa23fea9fd391887f47560fafed20af2",
+                        "repository":  "goodname427/defilade-mods",
+                        "info_asset":  null,
+                        "info_digest":  {
+
+                                        }
+                    },
+                    {
+                        "id":  "defilade_match_trainer",
+                        "version":  "1.2.0",
+                        "builds":  [
+                                       "e3c1729890c5a114df2a3c3455e533b1d5d481d12423d3271c1580c125f6d599"
+                                   ],
+                        "minimum_versions":  {
+
+                                             },
+                        "title":  "对局修改器",
+                        "description":  "单人 RTS 和双人训练房。点左上角「修改器」补给、补人力或加票。联机需双方安装玩法扩展与修改器，房主可为双方发放资源。",
+                        "release":  "Defilade 抢先体验 0.1.238 · 历史模组 2",
+                        "tag":  "ea-0.1.238-2",
+                        "asset_id":  886249445,
+                        "size":  6246,
+                        "digest":  "e5111d75c76b02a31df60e96f30110b66ae60427b4d9535d2f4275d3a7a16354",
+                        "repository":  "goodname427/defilade-mods",
+                        "info_asset":  886249053,
+                        "info_digest":  "def1eafb06547a10cd460fe5a3e21e2599d51a3230e5f423a5530d500b978ef2"
+                    },
+                    {
+                        "id":  "defilade_match_trainer",
+                        "version":  "1.1.0",
+                        "builds":  [
+                                       "e3c1729890c5a114df2a3c3455e533b1d5d481d12423d3271c1580c125f6d599"
+                                   ],
+                        "minimum_versions":  {
+
+                                             },
+                        "title":  "单人遭遇战修改器",
+                        "description":  "单人 RTS 遭遇战左上角点击「修改器」。为当前席位增加补给、补充人力，征服规则可补充己方票数。不开启联机、观战或回放修改。",
+                        "release":  "Defilade 抢先体验 0.1.238 · 历史模组 1",
+                        "tag":  "ea-0.1.238-1",
+                        "asset_id":  886120162,
+                        "size":  5437,
+                        "digest":  "fd1d0a0fc8996cf3043ff8fee180a03434aaff52b8045a3a58ea6d8a7785baa9",
+                        "repository":  "goodname427/defilade-mods",
+                        "info_asset":  886119791,
+                        "info_digest":  "7da77a3591e2a784f81bb938d772b660a3e88d0ad2862f5c87344e084dfd8993"
+                    },
+                    {
+                        "id":  "defilade_play_modes",
+                        "version":  "1.4.0",
+                        "builds":  [
+                                       "e3c1729890c5a114df2a3c3455e533b1d5d481d12423d3271c1580c125f6d599"
+                                   ],
+                        "minimum_versions":  {
+
+                                             },
+                        "title":  "玩法扩展",
+                        "description":  "单人及多人玩法的基础框架。提供原版地图、对局设置与扩展联机入口。另装玩法模组后显示相应入口。",
+                        "release":  "Defilade 抢先体验 0.1.238 · 历史模组 2",
+                        "tag":  "ea-0.1.238-2",
+                        "asset_id":  886250564,
+                        "size":  8719,
+                        "digest":  "1f70fe5355468cf23624d603918e4a46d55d0cb26ebe6d272bbb745904b95a90",
+                        "repository":  "goodname427/defilade-mods",
+                        "info_asset":  886249921,
+                        "info_digest":  "3ded65db3c3a2e2db834230f11fe20c6bfaed05dc2c61443e43bcda2f12d573a"
+                    },
+                    {
+                        "id":  "defilade_play_modes",
+                        "version":  "1.3.0",
+                        "builds":  [
+                                       "e3c1729890c5a114df2a3c3455e533b1d5d481d12423d3271c1580c125f6d599"
+                                   ],
+                        "minimum_versions":  {
+
+                                             },
+                        "title":  "单人玩法扩展",
+                        "description":  "为独立玩法添加原生单人卡片。RTS 遭遇战、前线等原版玩法及胜利规则保持原样。",
+                        "release":  "Defilade 抢先体验 0.1.238 · 历史模组 1",
+                        "tag":  "ea-0.1.238-1",
+                        "asset_id":  886120905,
+                        "size":  8031,
+                        "digest":  "062251d90227ce68591ec3ba1dea034ffb6be0280ae1241d6a56c29d1ab34118",
+                        "repository":  "goodname427/defilade-mods",
+                        "info_asset":  886120471,
+                        "info_digest":  "9aaeee1083b4dd983653b7fc741eece0ca3e9eac641b4921877c60831a1fa09c"
+                    },
+                    {
+                        "id":  "defilade_zombie_survival",
+                        "version":  "0.16.0",
+                        "builds":  [
+                                       "e3c1729890c5a114df2a3c3455e533b1d5d481d12423d3271c1580c125f6d599"
+                                   ],
+                        "minimum_versions":  {
+                                                 "defilade_play_modes":  "1.4.0"
+                                             },
+                        "title":  "僵尸求生",
+                        "description":  "基于玩法扩展 1.4.0。单人或合作防守，支持自定义地图、尸潮与开局资源。",
+                        "release":  "Defilade 抢先体验 0.1.238 · 历史模组 2",
+                        "tag":  "ea-0.1.238-2",
+                        "asset_id":  886251659,
+                        "size":  3395268,
+                        "digest":  "8bffcd0dbab90d3e1f89621c3f087edd55d85bb4382d028f872731c7c5f1412e",
+                        "repository":  "goodname427/defilade-mods",
+                        "info_asset":  886251103,
+                        "info_digest":  "a1e4803fd3bec2652845359d499f56e712e7032bab68d482493be735c2a17f7c"
+                    },
+                    {
+                        "id":  "defilade_zombie_survival",
+                        "version":  "0.15.0",
+                        "builds":  [
+                                       "e3c1729890c5a114df2a3c3455e533b1d5d481d12423d3271c1580c125f6d599"
+                                   ],
+                        "minimum_versions":  {
+
+                                             },
+                        "title":  "僵尸求生",
+                        "description":  "单人独立玩法，支持自定义尸潮、环境与开局资源。需先安装单人玩法扩展。",
+                        "release":  "Defilade 抢先体验 0.1.238 · 历史模组 1",
+                        "tag":  "ea-0.1.238-1",
+                        "asset_id":  886121702,
+                        "size":  3397492,
+                        "digest":  "7d9b05dfca2d8cc0e6517592076e1b8b7baf963bd8c1613befbb3a4d9771c62a",
+                        "repository":  "goodname427/defilade-mods",
+                        "info_asset":  886121202,
+                        "info_digest":  "c7dbf8b37d4f0167f40c4af57c32a8ede27574999319c260655799f580c126d1"
+                    }
+                ]
+}
