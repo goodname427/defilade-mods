@@ -49,7 +49,7 @@
                  },
                  {
                      "id":  "defilade_match_trainer",
-                     "version":  "1.2.4",
+                     "version":  "1.3.0",
                      "builds":  [
                                     "715d46b6dae6ab18f26589eedf69af5a17c68b9b952bcd7109ee54ce87bfa7a6",
                                     "e3c1729890c5a114df2a3c3455e533b1d5d481d12423d3271c1580c125f6d599"
@@ -58,15 +58,15 @@
 
                                           },
                      "title":  "对局修改器",
-                     "description":  "单人和原版双人直连 RTS 对局中，点左上角「修改器」调整补给、人力和票数。联机需双方同意，由房主为双方发放。",
-                     "release":  "Defilade 模组管理器 1.9.0 · 最低版本兼容与僵尸求生特效",
-                     "tag":  "v1.9.0",
-                     "asset_id":  888185661,
-                     "size":  6904,
-                     "digest":  "d8f62e4e7a4ac345bb403dd9628ec49e2a3c3b5ccc8d7d07cf82da4b36122206",
+                     "description":  "对局左上角打开，暂停时也可用。可单选或多选席位，按玩法提供人员恢复、资源等操作。联机需全员同意，由房主操作。支持模组扩展。",
+                     "release":  "对局修改器 1.3.0 · 僵尸求生 0.21.0",
+                     "tag":  "trainer-v1.3.0",
+                     "asset_id":  888491911,
+                     "size":  10983,
+                     "digest":  "d9ddb06f96ce3c0b7b78413c928ef0d04128f9c120286ff64ae91c424dd4c371",
                      "repository":  "goodname427/defilade-mods",
-                     "info_asset":  888185631,
-                     "info_digest":  "da0c4fb581755dd9d69f596fc29fb6a7d970d5cbc0cfda1fe6ecdfdb4bb021ba",
+                     "info_asset":  888491850,
+                     "info_digest":  "6f4a2d29e21eb125e760fdf3ce7e2b5203ae69d819d685b8dbe8e7b264db6612",
                      "game_app_id":  5246700,
                      "game_versions":  "\u003e=0.1.238"
                  },
@@ -95,7 +95,7 @@
                  },
                  {
                      "id":  "defilade_zombie_survival",
-                     "version":  "0.20.0",
+                     "version":  "0.21.0",
                      "builds":  [
                                     "715d46b6dae6ab18f26589eedf69af5a17c68b9b952bcd7109ee54ce87bfa7a6",
                                     "e3c1729890c5a114df2a3c3455e533b1d5d481d12423d3271c1580c125f6d599"
@@ -104,15 +104,15 @@
                                               "defilade_play_modes":  "1.5.1"
                                           },
                      "title":  "僵尸求生",
-                     "description":  "需要玩法扩展 1.5.1。单人或双人合作防守。Steam 房主在「对局 → 游戏」切到「僵尸求生」，在同一栏选择我方阵营、迷雾和尸潮设置。也支持原版直连。",
-                     "release":  "僵尸求生 0.20.0 · 队员与直升机自动避险",
-                     "tag":  "zombie-v0.20.0",
-                     "asset_id":  888260454,
-                     "size":  3411247,
-                     "digest":  "264473dfebabbde35b69778bbf3aae8c03b3dc49f18f0438e8dfa93613e78908",
+                     "description":  "需要玩法扩展 1.5.1。单人或双人合作防守，在原版对局中选择僵尸求生。可选装修改器 1.3.0 及以上，追加补给、人力和基地弹药。",
+                     "release":  "对局修改器 1.3.0 · 僵尸求生 0.21.0",
+                     "tag":  "trainer-v1.3.0",
+                     "asset_id":  888491993,
+                     "size":  3411779,
+                     "digest":  "aa4637b6368310335b25c052912dabdbe5ce20c18e6168494660a4da61ff5a31",
                      "repository":  "goodname427/defilade-mods",
-                     "info_asset":  888260401,
-                     "info_digest":  "d2415373ec8981901fcdfafe193f45d376b7611b2949532ebe565d9b60b887a9",
+                     "info_asset":  888491952,
+                     "info_digest":  "d222d62e060193603b23f037f1de74deb7603f41f3a08e1742bf1db6fb211bad",
                      "game_app_id":  5246700,
                      "game_versions":  "\u003e=0.1.238"
                  }
@@ -248,6 +248,29 @@
                         "info_digest":  {
 
                                         }
+                    },
+                    {
+                        "id":  "defilade_match_trainer",
+                        "version":  "1.3.0",
+                        "builds":  [
+                                       "715d46b6dae6ab18f26589eedf69af5a17c68b9b952bcd7109ee54ce87bfa7a6",
+                                       "e3c1729890c5a114df2a3c3455e533b1d5d481d12423d3271c1580c125f6d599"
+                                   ],
+                        "minimum_versions":  {
+
+                                             },
+                        "title":  "对局修改器",
+                        "description":  "对局左上角打开，暂停时也可用。可单选或多选席位，按玩法提供人员恢复、资源等操作。联机需全员同意，由房主操作。支持模组扩展。",
+                        "release":  "对局修改器 1.3.0 · 僵尸求生 0.21.0",
+                        "tag":  "trainer-v1.3.0",
+                        "asset_id":  888491911,
+                        "size":  10983,
+                        "digest":  "d9ddb06f96ce3c0b7b78413c928ef0d04128f9c120286ff64ae91c424dd4c371",
+                        "repository":  "goodname427/defilade-mods",
+                        "info_asset":  888491850,
+                        "info_digest":  "6f4a2d29e21eb125e760fdf3ce7e2b5203ae69d819d685b8dbe8e7b264db6612",
+                        "game_app_id":  5246700,
+                        "game_versions":  "\u003e=0.1.238"
                     },
                     {
                         "id":  "defilade_match_trainer",
@@ -552,6 +575,29 @@
                         "repository":  "goodname427/defilade-mods",
                         "info_asset":  886120471,
                         "info_digest":  "9aaeee1083b4dd983653b7fc741eece0ca3e9eac641b4921877c60831a1fa09c"
+                    },
+                    {
+                        "id":  "defilade_zombie_survival",
+                        "version":  "0.21.0",
+                        "builds":  [
+                                       "715d46b6dae6ab18f26589eedf69af5a17c68b9b952bcd7109ee54ce87bfa7a6",
+                                       "e3c1729890c5a114df2a3c3455e533b1d5d481d12423d3271c1580c125f6d599"
+                                   ],
+                        "minimum_versions":  {
+                                                 "defilade_play_modes":  "1.5.1"
+                                             },
+                        "title":  "僵尸求生",
+                        "description":  "需要玩法扩展 1.5.1。单人或双人合作防守，在原版对局中选择僵尸求生。可选装修改器 1.3.0 及以上，追加补给、人力和基地弹药。",
+                        "release":  "对局修改器 1.3.0 · 僵尸求生 0.21.0",
+                        "tag":  "trainer-v1.3.0",
+                        "asset_id":  888491993,
+                        "size":  3411779,
+                        "digest":  "aa4637b6368310335b25c052912dabdbe5ce20c18e6168494660a4da61ff5a31",
+                        "repository":  "goodname427/defilade-mods",
+                        "info_asset":  888491952,
+                        "info_digest":  "d222d62e060193603b23f037f1de74deb7603f41f3a08e1742bf1db6fb211bad",
+                        "game_app_id":  5246700,
+                        "game_versions":  "\u003e=0.1.238"
                     },
                     {
                         "id":  "defilade_zombie_survival",
