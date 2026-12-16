@@ -161,9 +161,6 @@ var _archive_ids: Button
 var _all_games: Button
 var _releases := {}
 var _picks := {}
-var _unlisted := {}
-var _show_unlisted: Button
-var _toggle_listing: Button
 var _details: RichTextLabel
 var _detail_title: Label
 var _credits: Button
@@ -278,7 +275,6 @@ func _build_ui() -> void:
 	_filters.add_child(opts)
 	_all_games = _filter(opts, "其他游戏版本")
 	_archive_ids = _filter(opts, "已退役")
-	_show_unlisted = _filter(opts, "本机已下架")
 	_filters.hide()
 	_catalog_count = _menu_style.call("hint", "正在核对游戏版本…")
 	_catalog_count.add_theme_font_size_override("font_size", 14)
@@ -291,8 +287,6 @@ func _build_ui() -> void:
 	left.add_child(pick)
 	_chip(pick, "全选可安装项", _select_all.bind(_remote))
 	_chip(pick, "清空选择", _clear_selection.bind(_remote))
-	_toggle_listing = _chip(pick, "本机下架", _change_listing)
-	_toggle_listing.tooltip_text = "仅隐藏本机目录中的条目，可在筛选与来源中恢复。"
 	var detail_heading := HBoxContainer.new()
 	right.add_child(detail_heading)
 	_detail_title = _menu_style.call("heading", "GitHub Releases")
@@ -595,12 +589,6 @@ func _refresh_catalog(reuse_startup := false) -> void:
 		_catalog_repository = repository
 		_catalog.clear()
 		_catalog_synced = false
-		_show_unlisted.set_pressed_no_signal(false)
-		_unlisted.clear()
-		if FileAccess.file_exists(_listing_path()):
-			var hidden: Variant = JSON.parse_string(FileAccess.get_file_as_string(_listing_path()))
-			if hidden is Dictionary:
-				_unlisted = hidden
 		var saved: Variant = JSON.parse_string(FileAccess.get_file_as_string(_catalog_cache_path())) if FileAccess.file_exists(_catalog_cache_path()) else null
 		if saved is Dictionary and saved.get("rows") is Array:
 			for row: Variant in saved.rows:
@@ -624,31 +612,6 @@ func _refresh_catalog(reuse_startup := false) -> void:
 
 func _catalog_cache_path() -> String:
 	return "user://defilade_versions_%s.json" % _catalog_repository.to_lower().sha256_text()
-
-
-func _listing_path() -> String:
-	return "user://defilade_unlisted_%s.json" % _catalog_repository.to_lower().sha256_text()
-
-
-func _change_listing() -> void:
-	if _busy or _catalog_repository.is_empty() or _catalog_pending:
-		return
-	var updated := _unlisted.duplicate()
-	var restore := _show_unlisted.button_pressed
-	var selected := _selected_ids(_remote)
-	if selected.is_empty():
-		return
-	for id in selected:
-		if restore:
-			updated.erase(id)
-		else:
-			updated[id] = true
-	if not _write_json(_listing_path(), updated):
-		_status.text = "保存本机目录设置失败。"
-		return
-	_unlisted = updated
-	_render_catalog()
-	_status.text = "已恢复 %d 个模组。" % selected.size() if restore else "已在本机下架 %d 个模组。已安装的模组不受影响。" % selected.size()
 
 
 func _finish_catalog_refresh() -> void:
@@ -707,7 +670,6 @@ func _render_catalog() -> void:
 	var selected_ids := _selected_ids(_remote)
 	var filter := _search.text.strip_edges()
 	_remote.clear()
-	var hidden := 0
 	var installable := 0
 	_releases.clear()
 	for release: Dictionary in _catalog:
@@ -727,13 +689,9 @@ func _render_catalog() -> void:
 				break
 			if not _compatible(row) and _compatible(candidate):
 				row = candidate
-		if not _all_games.button_pressed and not _archive_ids.button_pressed and not _show_unlisted.button_pressed and not _build_hash.is_empty() and not _compatible(row):
+		if not _all_games.button_pressed and not _archive_ids.button_pressed and not _build_hash.is_empty() and not _compatible(row):
 			if not versions.any(func(v): return _compatible(v)):
 				continue
-		var unlisted := _unlisted.has(id)
-		hidden += int(unlisted)
-		if unlisted != _show_unlisted.button_pressed:
-			continue
 		var info: Dictionary = _descriptions.get(row.get("info_digest", ""), {})
 		var title: String = info.get("title", row.get("title", id))
 		var terms := "%s %s %s %s" % [title, id, info.get("description", row.get("description", "")), " ".join(info.get("authors", []))]
@@ -760,10 +718,9 @@ func _render_catalog() -> void:
 			_remote.select(index, false)
 	var sync := "同步中…" if _catalog_pending else "已同步"
 	if _catalog_synced and _snapshot and not _catalog_pending:
-		sync = "备用目录"
+		sync = "GitHub API 不可用，使用仓库索引"
 	if not _catalog_pending and not _catalog_synced:
-		sync = "尚未同步" if _catalog.is_empty() else "本机目录"
-	_show_unlisted.text = "本机已下架 (%d)" % hidden
+		sync = "尚未同步" if _catalog.is_empty() else "本机缓存，版本可能已过期"
 	_catalog_count.text = "%s   /   可安装 %d   /   %s" % [_build_name(_build_hash), installable, sync]
 	_update_catalog_details()
 
@@ -775,9 +732,7 @@ func _toggle_credits() -> void:
 
 func _update_catalog_details() -> void:
 	var items := _selected(_remote)
-	_toggle_listing.text = "恢复上架" if _show_unlisted.button_pressed else "本机下架"
-	_toggle_listing.disabled = items.is_empty() or _busy or _catalog_pending or not _manager_written_version.is_empty()
-	var available := not items.is_empty() and not _show_unlisted.button_pressed
+	var available := not _catalog_pending and not items.is_empty()
 	for item: Dictionary in items:
 		available = available and int(item.get("asset_id", 0)) > 0
 	for button: Button in _remote_buttons:
@@ -824,8 +779,6 @@ func _update_catalog_details() -> void:
 	elif items.is_empty():
 		if _remote.item_count > 0:
 			_details.text = "选择左侧模组查看简介。默认使用最新兼容版本，也可切换到历史版本。"
-		elif _show_unlisted.button_pressed:
-			_details.text = "没有符合条件的已下架模组。关闭「本机已下架」可返回目录。"
 		elif _build_hash == _config.demo_hash and _catalog_repository.to_lower() == str(_config.repository).to_lower() and not _all_games.button_pressed:
 			_details.text = "Demo 模组已下架。已安装的模组可在「本机模组」管理。"
 		elif not _catalog.is_empty() and not _all_games.button_pressed and not _archive_ids.button_pressed and _search.text.strip_edges().is_empty() and not _build_hash.is_empty():
@@ -919,7 +872,7 @@ func _local_action(action: String) -> void:
 
 
 func _remote_action(download: bool) -> void:
-	if _show_unlisted.button_pressed:
+	if _catalog_pending:
 		return
 	var items := _selected(_remote).duplicate(true)
 	for item: Dictionary in items:
@@ -949,14 +902,14 @@ func _remote_action(download: bool) -> void:
 				if _installed.has(base) and _compatible(_installed[base]) and not _newer(minimum, _installed[base].version):
 					continue
 				for candidate: Dictionary in _releases.get(base, []):
-					if _compatible(candidate) and not _retired(base) and not _unlisted.has(base) and not _newer(minimum, candidate.version):
+					if _compatible(candidate) and not _retired(base) and not _newer(minimum, candidate.version):
 						var dependency := candidate.duplicate(true)
 						dependency["explicit_version"] = _installed.has(base) and not _compatible(_installed[base])
 						chosen[base] = dependency
 						items.append(dependency)
 						break
 				if not chosen.has(base):
-					_status.text = "缺少依赖 %s %s，请刷新目录或恢复本机上架。" % [base, minimum]
+					_status.text = "缺少依赖 %s %s，请刷新列表或选择其他兼容版本。" % [base, minimum]
 					return
 	if not items.is_empty():
 		_start_operation({"action": "download" if download else "release", "assets": items})
@@ -1144,7 +1097,7 @@ func _complete(kind: String, response: Dictionary, context := "") -> void:
 			if not _manager_available_version.is_empty():
 				_update.text += " · 可更新至 %s" % _manager_available_version
 			elif context == "manual":
-				_status.text = "备用目录中没有更新版本。" if not response.data.is_empty() and response.data[0].get("snapshot", false) else "管理器已是最新版。"
+				_status.text = "仓库索引中没有更新版本。" if not response.data.is_empty() and response.data[0].get("snapshot", false) else "管理器已是最新版。"
 			_refresh_entry()
 		elif context == "manual":
 			_status.text = "暂时无法检查管理器更新，请稍后重试。" if str(response.error).contains("backup catalog unavailable") else "检查管理器更新失败：%s" % str(response.error).left(230)
@@ -1166,7 +1119,7 @@ func _complete(kind: String, response: Dictionary, context := "") -> void:
 			_catalog_synced = false
 			_finish_catalog_refresh()
 			if str(response.error).contains("backup catalog unavailable"):
-				_status.text = "GitHub 暂时无法连接，正在使用上次的目录。" if not _catalog.is_empty() else "暂时无法获取 GitHub 目录，请稍后刷新。"
+				_status.text = "GitHub 暂时无法连接，当前显示上次同步的列表。" if not _catalog.is_empty() else "暂时无法获取 GitHub 目录，请稍后刷新。"
 				return
 		if str(response.error).begins_with("Retired for"):
 			_status.text = "该模组在当前游戏版本已退役，仅保留历史下载。"
@@ -1216,7 +1169,7 @@ func _complete(kind: String, response: Dictionary, context := "") -> void:
 			if _snapshot and not data[0].has("builds") and not _catalog.is_empty():
 				_catalog_synced = false
 				_finish_catalog_refresh()
-				_status.text = "备用目录缺少版本信息，已保留本机版本目录。"
+				_status.text = "仓库索引缺少版本信息，已保留本机缓存。"
 				return
 			_catalog.clear()
 			_info_failed.clear()
@@ -1224,6 +1177,9 @@ func _complete(kind: String, response: Dictionary, context := "") -> void:
 				if row.id == "defilade_manager":
 					continue
 				_catalog.append(row)
+			for id in _picks.keys():
+				if not _catalog.any(func(entry): return entry.id == id and entry.asset_id == _picks[id]):
+					_picks.erase(id)
 			_write_json(_catalog_cache_path(), {"rows": _catalog})
 			_catalog_synced = true
 			_finish_catalog_refresh()

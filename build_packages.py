@@ -5,7 +5,6 @@ import re
 import shutil
 import tempfile
 import time
-from graphlib import TopologicalSorter
 from pathlib import Path
 from unicodedata import category
 from urllib.parse import quote
@@ -298,35 +297,13 @@ def build_manager(out, cache, source_bundle):
     return write_package(out, metadata, payload, extras=bootstrap)
 
 
-def offline_bundle(out, assets, edition=""):
-    packages = {identifier: file for identifier, file in assets.items() if identifier != MANAGER_ID}
-    dependencies = {}
-    for identifier, file in packages.items():
-        with ZipFile(file) as archive:
-            manifest = json.loads(archive.read("manifest.json"))
-        dependencies[identifier] = [dep for dep in manifest["requires"] if dep in packages]
-    order = tuple(TopologicalSorter(dependencies).static_order())
-    manager_version = assets[MANAGER_ID].stem.split("--", 1)[1]
-    bundle = out / f"Defilade-Mod-Collection{edition}-v{manager_version}.zip"
-    with ZipFile(bundle, "w", ZIP_DEFLATED) as archive, ZipFile(assets[MANAGER_ID]) as manager:
-        for name in manager.namelist():
-            archive.writestr(name, manager.read(name))
-        for index, identifier in enumerate(order):
-            file = packages[identifier]
-            archive.write(file, f"packages/{index:02d}-{file.name}")
-    return bundle
-
-
 def main():
     components = {path.parent.name: path.parent for path in sorted(COMPONENTS.glob("*/package.json"))}
     choices = [*components, MANAGER_ID]
     parser = argparse.ArgumentParser()
     parser.add_argument("--early-access", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--out", required=True, type=Path)
-    selection = parser.add_mutually_exclusive_group()
-    selection.add_argument("--component", action="append", choices=choices, help="Build a component. Repeat to select several.")
-    selection.add_argument("--offline-bundle", action="store_true", help="Bundle the manager and all repository mod packages")
-    selection.add_argument("--offline-game", type=Path, metavar="LEGACY_PATH", help="Compatibility alias for --offline-bundle; content comes from the repository")
+    parser.add_argument("--component", action="append", choices=choices, help="Build a component. Repeat to select several.")
     parser.add_argument("--asset-cache", type=Path, help="Directory containing verified release archives (default: OUT/.release-assets)")
     parser.add_argument("--source-bundle", type=Path, help="Original v2.80 archive as an alternative source of the Steam bootstrap files")
     args = parser.parse_args()
@@ -351,8 +328,6 @@ def main():
             notes.append(f"<!-- defilade:builds {path.stem} {','.join(data['builds'])} -->")
     if notes:
         (args.out / "release-builds.md").write_text("\n".join(notes) + "\n", encoding="utf-8")
-    if args.offline_bundle or args.offline_game is not None:
-        print(offline_bundle(args.out, assets, "-EA"))
     print("\n".join(str(asset) for asset in assets.values()))
 
 

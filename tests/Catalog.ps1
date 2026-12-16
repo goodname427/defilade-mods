@@ -24,3 +24,36 @@ $manager = Import-Module (Join-Path $PSScriptRoot '../manager/ModManager.psm1') 
     if (@(Search-DefiladeReleases $script:Catalog.repository 'hide').Count) { throw 'Query bypassed retirement.' }
     'PASS multi-page retirement, restoration, scope, prerelease, manager and query filtering'
 }
+
+# Exercise only the read-only publisher path against a synthetic release list.
+$publisher = Join-Path $PSScriptRoot '../Update-ReleaseCatalog.ps1'
+$temp = Join-Path ([IO.Path]::GetTempPath()) ("DefiladeCatalog-" + [guid]::NewGuid())
+$fixture = Join-Path $temp 'releases.json'
+$bundle = Join-Path $temp 'Defilade-Mod-Collection-EA-v1.0.0.zip'
+[IO.Directory]::CreateDirectory($temp) | Out-Null
+try {
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    $zip = [IO.Compression.ZipFile]::Open($bundle,'Create')
+    try { $null = $zip.CreateEntry('packages/00-sample--1.0.0.zip') } finally { $zip.Dispose() }
+    $assets = @(
+        @{id=1; name='sample--1.0.0.zip'}, @{id=2; name='sample--1.0.0.json'},
+        @{id=3; name='sample--1.0.1.zip'}, @{id=4; name='sample_extra--1.0.0.zip'},
+        @{id=5; name='defilade_manager--1.0.0.zip'}, @{id=6; name=[IO.Path]::GetFileName($bundle); digest="sha256:$((Get-FileHash $bundle).Hash)"}
+    )
+    $data = @(@{tag_name='shared';assets=$assets},@{tag_name='older';assets=@(@{id=7;name='sample--0.9.0.zip'})})
+    [IO.File]::WriteAllText($fixture,(ConvertTo-Json -InputObject $data -Depth 6))
+    $argsPreview = @{ReleasesFile=$fixture; Withdraw='sample'; CollectionCache=$temp}
+    $one = @(& $publisher @argsPreview -Version '1.0.0')
+    $all = @(& $publisher @argsPreview -AllVersions)
+    if (($one.id -join ',') -ne '1,2,6' -or ($all.id -join ',') -ne '1,2,3,6,7') { throw 'Withdrawal scope mismatch' }
+    foreach ($flags in @(@{},@{Version='1.0.0';AllVersions=$true},@{Apply=$true;AllVersions=$true})) {
+        $blocked = $false
+        try { & $publisher @argsPreview @flags } catch { $blocked=$true }
+        if (!$blocked) { throw 'Unsafe withdrawal request allowed' }
+    }
+    'PASS exact version and all versions, sibling packages, collections and preview-only fixtures'
+} finally {
+    [IO.File]::Delete($bundle)
+    [IO.File]::Delete($fixture)
+    [IO.Directory]::Delete($temp)
+}
