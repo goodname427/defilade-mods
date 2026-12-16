@@ -1,11 +1,11 @@
 {
   "metadata": {
     "id": "defilade_play_modes",
-    "version": "1.5.0",
+    "version": "1.5.1",
     "title": "玩法扩展",
     "game_edition": "抢先体验",
     "game_app_id": 5246700,
-    "game_versions": ">=0.1.238 <=0.1.239",
+    "game_versions": ">=0.1.238",
     "game_version": "0.1.239",
     "steam_build_id": 27417096,
     "game_sha256": "715d46b6dae6ab18f26589eedf69af5a17c68b9b952bcd7109ee54ce87bfa7a6",

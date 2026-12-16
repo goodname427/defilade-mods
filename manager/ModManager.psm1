@@ -223,6 +223,7 @@ function Test-GameVersions($Rule,$Current) {
     $v = '(?:0|[1-9][0-9]{0,5})(?:\.(?:0|[1-9][0-9]{0,5})){2}'
     if ($Rule -isnot [string] -or $Rule.Length -gt 256 -or $Current -isnot [string] -or $Current -cnotmatch "\A$v\z") { return $false }
     if ($Rule -ceq '*') { return $true }
+    if ($Rule -cmatch "\A>=($v)\z") { return [version]$Current -ge [version]$Matches[1] }
     if ($Rule -cmatch "\A>=($v) (<=?)($v)\z") {
         $low,$op,$high = [version]$Matches[1],$Matches[2],[version]$Matches[3]
         $actual = [version]$Current
@@ -799,12 +800,14 @@ function Install-ManagerFolder([string]$Source, $Manifest, [string]$GamePath, [i
     if ($packageConfig.version -cne $Manifest.version) { throw 'The manager package version does not match its version file.' }
     Use-Game $GamePath {
         param($game,$mods,$state)
-        # The native loader targets the executable. Only mods depend on the exact PCK.
-        # Check the incoming package so an older updater can install new loader support.
+        # Steam may replace the executable during a patch. Recognise the registered
+        # EA installation as well as known standalone builds. Verify the loader itself below.
         $engine = Get-Hash (Join-Path $game 'Defilade.exe')
-        if ($engine -notin @($packageConfig.loader_executables)) {
+        if ($engine -notin @($packageConfig.loader_executables) -and
+            $game -notin @(Find-DefiladeGames -Details | Where-Object AppId -eq '5246700' | ForEach-Object Path)) {
             throw "Unsupported Defilade executable for manager $($Manifest.version). Check Steam files and run Update Manager.cmd. Releases: https://github.com/$($script:Catalog.repository)/releases"
         }
+        if ((Get-Item -LiteralPath (Join-Path $game 'Defilade.exe')).Length -eq 0) { throw 'Defilade.exe is empty. Verify the game files in Steam first.' }
         if ((Get-Item -LiteralPath (Join-Path $game 'Defilade.pck')).Length -eq 0) {
             throw 'Defilade.pck is empty. Verify the game files in Steam first.'
         }

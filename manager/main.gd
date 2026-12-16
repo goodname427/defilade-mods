@@ -29,6 +29,9 @@ class GameVersions:
 			return true
 		if rule.begins_with(">="):
 			var terms := rule.split(" ")
+			if terms.size() == 1:
+				var minimum := number(rule.substr(2))
+				return minimum >= 0 and actual >= minimum
 			if terms.size() != 2 or not terms[1].begins_with("<"):
 				return false
 			var low := number(terms[0].substr(2))
@@ -667,6 +670,8 @@ func _supports(row: Dictionary) -> String:
 		var label := rule.replace(" || ", "、").replace(">=", "≥").replace("<=", "≤")
 		if rule == "*":
 			label = "全版本"
+		elif rule.begins_with(">=") and " " not in rule and GameVersions.number(rule.substr(2)) >= 0:
+			return "%s %s 起 · 无版本上限" % [edition, rule.substr(2)]
 		elif rule.begins_with(">=") and " <=" in rule:
 			label = rule.substr(2).replace(" <=", " – ")
 		return "适配 %s %s" % [edition, label]
@@ -1178,7 +1183,7 @@ func _complete(kind: String, response: Dictionary, context := "") -> void:
 			_build_hash = data.hash
 			_game_version = GameVersions.current()
 			if not _config.builds.has(_build_hash):
-				_config.builds[_build_hash] = "当前游戏 %s · %s" % [_game_version, _build_hash.left(8)]
+				_config.builds[_build_hash] = "当前游戏 %s" % (_game_version if not _game_version.is_empty() else "版本未知")
 			_render_catalog()
 			_update_local_buttons()
 		"local":

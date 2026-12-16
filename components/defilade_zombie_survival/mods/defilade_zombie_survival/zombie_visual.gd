@@ -477,6 +477,27 @@ func play(action: int, serial: int) -> void:
 		_sound("rise", -14.0)
 
 
+# Share a small burst budget even when a whole wave falls together.
+static var _dust_frame:=-1
+static var _dust_count:=0
+
+
+func _impact_dust(heavy:bool)->void:
+	if not is_visible_in_tree():return
+	var frame:=Engine.get_process_frames()
+	if frame!=_dust_frame:
+		_dust_count=0
+		_dust_frame=frame
+	if _dust_count>=3:return
+	var camera:=get_viewport().get_camera_3d()
+	if not camera or not camera.is_position_in_frustum(global_position) or camera.global_position.distance_squared_to(global_position)>10000:return
+	var world:=get_tree().current_scene
+	if not world or not world.has_method("spawn_dust"):return
+	_dust_count+=1
+	var facing:=-global_basis.z.normalized()
+	world.call("spawn_dust",_body.global_position+Vector3.UP*.06,facing,4 if heavy else 2,.46 if heavy else .28,.38,Color(.62,.59,.53,0))
+
+
 func _process(delta: float) -> void:
 	if not is_instance_valid(_body):return
 	if _fallen>=1.0 and (_body.get("dead") or _body.get("downed")):
@@ -495,7 +516,9 @@ func _animate(delta: float) -> void:
 			_voice.stop()
 			_sound("hatch" if _role==T.BROOD else ("death2" if _variant%2==0 else "death"),-13.5)
 		_previous = _body.global_position
+		var previous_fall:=_fallen
 		_fallen = move_toward(_fallen,1.0,delta*(1.72+.13*(_variant%3)))
+		if previous_fall<.72 and _fallen>=.72:_impact_dust(true)
 		global_rotation = Vector3(0,global_rotation.y,0)
 		_gesture=Vector4.ZERO
 		_speed=0.0
@@ -614,6 +637,7 @@ func _animate(delta: float) -> void:
 	var jerk:=sin(_ragged*PI/.44)
 	if speed>1.0 and _role in [T.GIANT,T.KING,T.ARMOR] and _phase>=_next_foot:
 		_next_foot=_phase+PI
+		_impact_dust(false)
 		_sound("thud",-13.0,true)
 	var limp:=.39+.13*(_variant%4)
 	var lag:=sin(_phase-.73)

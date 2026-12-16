@@ -16,7 +16,6 @@ var _game: Node
 var _run: Node
 var _coop: Node
 var _view: Dictionary = {}
-var _remote_markers: Dictionary = {}
 var _field: Control
 var _building := false
 var _economy: RefCounted
@@ -393,10 +392,6 @@ func _clear_match() -> void:
 	_run = null
 	_game = null
 	_view = {}
-	for marker in _remote_markers.values():
-		if is_instance_valid(marker):
-			marker.queue_free()
-	_remote_markers.clear()
 	if is_instance_valid(_field):
 		_field.call("dispose")
 	_field = null
@@ -709,20 +704,12 @@ func _sync_remote_markers() -> void:
 		var hull := _remote_unit(int(entry.net_id))
 		if is_instance_valid(hull):
 			hull.set_meta(&"survival_neutral", bool(entry.get("abandoned", false)))
-	var infected := {}
-	for person in _view.infected:
-		if int(person.net_id) > 0:
-			infected[int(person.net_id)] = int(person.seconds)
-	var seen := {}
 	for person in _view.members:
 		var id := int(person.net_id)
 		var body := _remote_unit(id)
 		if not is_instance_valid(body) or body.get("dead"):
 			continue
 		body.set_meta(&"survival_neutral", bool(person.get("neutral", false)))
-		if infected.has(id):
-			_show_remote_marker(id, body, "已感染 · %ds" % infected[id], Color("#ff9170"))
-			seen[id] = true
 	var motion: PackedInt32Array = _view.zombie_visuals
 	for index in range(0, motion.size() - 3, 4):
 		var body := _remote_unit(motion[index])
@@ -732,24 +719,6 @@ func _sync_remote_markers() -> void:
 				visual = ZombieVisual.new()
 				visual.call("attach", body, motion[index + 1])
 			visual.call("play", motion[index + 2], motion[index + 3])
-	for id in _remote_markers.keys():
-		if not seen.has(id):
-			if is_instance_valid(_remote_markers[id]):
-				_remote_markers[id].queue_free()
-			_remote_markers.erase(id)
-
-
-func _show_remote_marker(id: int, body: Node3D, words: String, ink: Color) -> void:
-	var marker: Label3D = _remote_markers.get(id)
-	if not is_instance_valid(marker):
-		marker = Label3D.new()
-		marker.billboard = BaseMaterial3D.BILLBOARD_ENABLED
-		marker.pixel_size = 0.016
-		marker.position.y = 2.25
-		body.add_child(marker)
-		_remote_markers[id] = marker
-	marker.modulate = ink
-	marker.text = words
 
 
 func _return_to_menu() -> void:

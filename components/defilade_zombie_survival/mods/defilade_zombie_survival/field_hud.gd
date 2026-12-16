@@ -11,13 +11,14 @@ var traces := {}
 var terrain: Node3D
 var last_dust := 0
 const Sculpt := preload("sculpt.gd")
-
+var fx:=preload("outbreak_fx.gd").new()
 
 
 func setup(_world: Node, mod: CanvasLayer) -> void:
 	owner_mod = mod
 	terrain=Node3D.new()
 	_world.add_child(terrain)
+	fx.setup(terrain)
 	rain=AudioStreamPlayer.new()
 	rain.process_mode=Node.PROCESS_MODE_PAUSABLE
 	rain.bus=preload("zombie_visual.gd").sfx_bus
@@ -54,7 +55,8 @@ func sync(snapshot: Dictionary, client: bool) -> void:
 	if pouring and not rain.playing:rain.play()
 	if not pouring and rain.playing:rain.stop()
 	_debris(snapshot.remains)
-	visible = not snapshot.finished and not (not pouring and snapshot.spores.is_empty() and snapshot.pools.is_empty() and d.directions.is_empty() and d.walls.is_empty() and snapshot.calls.is_empty())
+	fx.sync(snapshot)
+	visible = not snapshot.finished and not (not pouring and snapshot.spores.is_empty() and snapshot.pools.is_empty() and d.directions.is_empty() and d.walls.is_empty() and snapshot.calls.is_empty() and snapshot.infected.is_empty())
 
 
 # Presentation only. WallNet synchronizes the geometry independently.
@@ -79,7 +81,7 @@ func _debris(marks:Array) -> void:
 		var lift: float=item.get("lift",0.0)
 		var packed: bool=item.get("dug",false) or lift>0
 		if traces.has(item.id):
-			if traces[item.id].get_meta("packed")==packed:
+			if traces[item.id].get_meta("packed")==packed and traces[item.id].get_meta("grounded")==(lift<=0):
 				traces[item.id].global_position.y=item.at.y+.024+lift
 				continue
 			traces[item.id].queue_free()
@@ -88,19 +90,15 @@ func _debris(marks:Array) -> void:
 		rem.global_position=item.at+Vector3.UP*(.024+lift)
 		rem.rotation.y=item.id*2.4
 		rem.scale=Vector3.ONE*(1.6 if item.role in [11,12] else .9)
-		var builder:=Sculpt.new()
 		rem.set_meta("packed",packed)
-		if builder.begin(rem,("mound" if packed else "debris")+str(item.id%4)):
-			if packed: _fallen_mesh(builder,item.id%4)
-			var ink:=Color("#4e2b24")
-			builder.oval(Vector3.ZERO,Vector3(.42,.011,.64),ink)
-			for i in 7:
-				var v:=Vector3.RIGHT.rotated(Vector3.UP,i*2.4)*(.29+i*.071)
-				builder.oval(v,Vector3(.05+i*.017,.012,.13),ink.lightened(i*.012))
-			for i in 3:
-				var v:=Vector3(-.26+.19*i,.028,.28-.23*i)
-				builder.box(v,Vector3(.12,.033,.22),Color("#463e31"),Vector3(.2,i*1.08,.19))
-			builder.finish()
+		rem.set_meta("grounded",lift<=0)
+		if lift<=0:
+			fx.sheet(rem,Vector3.ZERO,item.id,true)
+		if packed:
+			var builder:=Sculpt.new()
+			if builder.begin(rem,"mound"+str(item.id%4)):
+				_fallen_mesh(builder,item.id%4)
+				builder.finish()
 		traces[item.id]=rem
 	for id in traces.keys():
 		if not keep.has(id):
@@ -136,6 +134,8 @@ func _process(delta: float) -> void:
 	if not visible:return
 	if not get_tree().paused and not state.is_empty():
 		_elapsed=minf(.28,_elapsed+delta)
+	if not state.is_empty() and (not state.pools.is_empty() or not state.spores.is_empty()):
+		fx.animate(state,state.clock+_elapsed)
 	queue_redraw()
 
 var _elapsed:=0.0
@@ -146,49 +146,49 @@ func _draw() -> void:
 	if not is_instance_valid(camera) or state.is_empty(): return
 	var scale_ui := clampf(size.y/960, .85, 2.4)
 	var d: Dictionary = state.defense
+	var now:float=state.clock+_elapsed
 	if state.weather==2:
 		for i in 185:
-			var pt:=Vector2(fposmod(i*163.76-(state.clock+_elapsed)*172,size.x),fposmod(i*391.71+(state.clock+_elapsed)*(658+i%6*32),size.y))
-			draw_line(pt,pt+Vector2(-4,17)*scale_ui,Color(.8,.87,.91,.23),1.1*scale_ui,true)
+			var layer:=float(i%7)/6.0
+			var speed:=lerpf(490,1070,layer)*scale_ui
+			var wind:=.21+.044*sin(now*1.7+i%3)
+			var pt:=Vector2(fposmod(i*163.76-now*speed*.21+17*cos(now*1.7+i%3),size.x),fposmod(i*391.71+now*speed,size.y))
+			draw_line(pt,pt+Vector2(-wind,1)*speed*.016,Color(.79,.85,.91,.08+.17*layer),(.7+.42*layer)*scale_ui,true)
 	for spore in state.spores:
-		if camera.is_position_behind(spore.at):continue
-		var now:float=state.clock+_elapsed
-		var ink:=Color("#ff98cd")
+		if now>=spore.end or camera.is_position_behind(spore.at):continue
 		var target:=camera.unproject_position(spore.at)
 		var radius:=maxf(12*scale_ui,target.distance_to(camera.unproject_position(spore.at+camera.global_basis.x*spore.radius)))
-		if now<spore.end:
-			var u:=clampf((now-spore.start)/(spore.release-spore.start),0,1)
-			for j in 4:
-				var angle:=PI*j/2
-				draw_arc(target,radius*(1.28-u*.28),angle-.59,angle+.59,18,Color(.11,.05,.08,.85),4*scale_ui,true)
-				draw_arc(target,radius*(1.28-u*.28),angle-.58,angle+.58,18,ink,2*scale_ui,true)
-			if now>spore.release:
-				var v:float=(now-spore.release)/(spore.end-spore.release)
-				for i in 6:
-					var f:=maxf(0,v-.023*i)
-					var pos:Vector3=spore.from.lerp(spore.at,f)+Vector3.UP*18*f*(1-f)
-					draw_circle(camera.unproject_position(pos),(6-.72*i)*scale_ui,Color(ink,1.0-i*.14))
-		else:
-			var t:=clampf((now-spore.end)/.52,0,1)
-			for i in 14:
-				var offset:=Vector2.RIGHT.rotated(TAU*i/14.0)*radius*t*(.72+i%3*.2)
-				draw_circle(target+offset,scale_ui*(6 if spore.hit else 3),Color(ink,1-t))
-	for pool in state.pools:
-		if camera.is_position_behind(pool.at):continue
-		var t:float=state.clock+_elapsed-pool.start
-		var ring:=PackedVector2Array()
-		for j in 33:
-			var radius:=3.75 if t<1.8 else 3.55+.22*sin(j*PI*.5+t*3)
-			var pt:Vector3=pool.at+Vector3.RIGHT.rotated(Vector3.UP,TAU*j/32.0)*radius
-			ring.append(camera.unproject_position(pt))
-		var ink:=Color("#c2e963") if t>=1.8 else Color("#e8c962")
-		var fade:=minf(1.0,pool.end-state.clock)
-		draw_colored_polygon(ring,Color(ink,(.25 if t>=1.8 else .09)*fade))
-		draw_polyline(ring,Color(ink,.88*fade),1.5*scale_ui,true)
-		if t>=.8 and t<1.8:
-			var u:=t-.8
-			var at:Vector3=pool.from.lerp(pool.at,u)+Vector3.UP*((1-u)*1.7+u*(1-u)*9)
-			draw_circle(camera.unproject_position(at),4*scale_ui,Color("#c1e84b"))
+		var u:=clampf((now-spore.start)/(spore.end-spore.start),0,1)
+		for j in 4:
+			var angle:=PI*j/2
+			draw_arc(target,radius,angle-.59,angle+.59,18,Color(.11,.05,.08,.77),3*scale_ui,true)
+			draw_arc(target,radius,angle-.58,angle+.58,18,Color("#ee9eae"),1.4*scale_ui,true)
+		draw_arc(target,radius+3*scale_ui,-PI*.5,TAU*(.75-u),48,Color(AMBER,.8),1.4*scale_ui,true)
+	var labels:Array[Rect2]=[]
+	for entry in state.infected:
+		if int(entry.net_id)<=0:continue
+		var unit: Node3D = owner_mod.call("_remote_unit",entry.net_id) if remote else instance_from_id(entry.net_id)
+		if not is_instance_valid(unit) or not unit.is_visible_in_tree() or camera.is_position_behind(unit.global_position):continue
+		var at:=camera.unproject_position(unit.global_position+Vector3.UP*2.45)
+		var tint:=Color("#ff9374") if entry.seconds>10 else Color("#ff674e").lerp(AMBER,.35+.35*sin(now*6))
+		var label:="感染 %ds"%entry.seconds
+		var font:=get_theme_default_font()
+		var pixels:=roundi(13*scale_ui)
+		var width:=font.get_string_size(label,HORIZONTAL_ALIGNMENT_LEFT,-1,pixels).x
+		var bg:=Rect2((at-Vector2(width*.5+6*scale_ui,11*scale_ui)).round(),Vector2(width+12*scale_ui,21*scale_ui))
+		if not bg.intersects(Rect2(Vector2.ZERO,size)):continue
+		var initial:=bg.position.y
+		for occupied in labels:
+			if bg.intersects(occupied):
+				bg.position.y=occupied.position.y-bg.size.y-2*scale_ui
+		labels.append(bg)
+		labels.sort_custom(func(a,b):return a.position.y>b.position.y)
+		if initial!=bg.position.y:
+			draw_line(bg.get_center(),at,Color(tint,.62),scale_ui,true)
+			at.y+=bg.position.y-initial
+		draw_rect(bg,Color(.046,.037,.03,.87))
+		draw_rect(Rect2(bg.position,Vector2(2*scale_ui,bg.size.y)),tint)
+		draw_string(font,(at+Vector2(-width*.5,4*scale_ui)).round(),label,HORIZONTAL_ALIGNMENT_LEFT,-1,pixels,tint)
 	for source in d.directions:
 		var delta: Vector3 = source - d.origin
 		var dir := Vector2(camera.global_basis.x.dot(delta), -camera.global_basis.y.dot(delta)).normalized()

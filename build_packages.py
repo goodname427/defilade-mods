@@ -182,6 +182,9 @@ def game_version_matcher(rule):
     if rule == "*":
         return lambda version: bool(number(version))
     if rule.startswith(">="):
+        if " " not in rule:
+            minimum = number(rule[2:])
+            return lambda version: number(version) >= minimum
         bounds = re.fullmatch(r">=(\S+) (<=?)(\S+)", rule)
         if bounds:
             low, high = number(bounds[1]), number(bounds[3])

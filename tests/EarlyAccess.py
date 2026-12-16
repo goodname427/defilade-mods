@@ -12,6 +12,7 @@ sys.path.insert(0, str(root))
 from build_packages import validate_game_target, game_version_matcher
 
 for rule, include, exclude in (
+    (">=0.1.238", ["0.1.238", "0.1.241", "0.2.0", "2.0.0"], ["0.1.9", "0.1.237"]),
     ("*", ["0.1.238", "2.0.0"], []),
     ("0.1.9 || 0.1.11", ["0.1.9", "0.1.11"], ["0.1.10"]),
     (">=0.1.9 <=0.1.11", ["0.1.9", "0.1.10", "0.1.11"], ["0.1.8", "0.1.12"]),
@@ -19,7 +20,7 @@ for rule, include, exclude in (
 ):
     match = game_version_matcher(rule)
     assert all(match(v) for v in include) and not any(match(v) for v in exclude)
-for bad in ("", None, "* || 0.2.0", "0.1.1 || ", "0.1.01", "0.1.1-beta", ">=0.2.0 <0.1.9", ">=0.1.1 <0.1.1"):
+for bad in (">=", ">= 0.1.238", ">=0.1.238 ", ">=0.1.238 || 0.1.0", "", None, "* || 0.2.0", "0.1.1 || ", "0.1.01", "0.1.1-beta", ">=0.2.0 <0.1.9", ">=0.1.1 <0.1.1"):
     try:
         game_version_matcher(bad)
     except ValueError:

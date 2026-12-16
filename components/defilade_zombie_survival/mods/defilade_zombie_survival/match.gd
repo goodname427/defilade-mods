@@ -287,7 +287,7 @@ func _register_person(body: Node3D) -> void:
 	body.set_meta("zombie_survival_person", true)
 	var person := {"id": _next_id, "body": body,
 		"has_launcher": int(body.get("rockets")) > 0, "has_grenades": int(body.get("grenades")) > 0,
-		"turn_at": 0.0, "infection_at": body.global_position, "infection_marker": null, "next_step_noise": 0.0,
+		"turn_at": 0.0, "infection_at": body.global_position, "next_step_noise": 0.0,
 		"danger":Vector3.ZERO,"escape":0.0,"recover":0.0,
 		"pinned_by":null, "pin_until":-2.0, "fighter": null, "melee_stamina": 0.0, "brawl_bite_checked": false,
 		"pace": float(body.get("cls").get("move_scale")), "fired_ms": body.get("fired_ms")}
@@ -454,14 +454,6 @@ func _infect(person: Dictionary) -> void:
 		return
 	person.turn_at = clock + float(options.infection)
 	person.infection_at = _position(person.body)
-	var marker := Label3D.new()
-	marker.billboard = BaseMaterial3D.BILLBOARD_ENABLED
-	marker.modulate = Color("#ff9170")
-	marker.pixel_size = 0.018
-	marker.position.y = 2.65
-	person.body.add_child(marker)
-	person.infection_marker = marker
-	marker.text = "已感染 · %ds" % int(options.infection)
 	status = "一名幸存者被咬伤，%d 秒后尸变。" % int(options.infection)
 
 
@@ -475,11 +467,7 @@ func _update_infections() -> void:
 			person.infection_at = _position(body)
 		var turns: bool = not present or bool(body.get("dead")) or clock >= float(person.turn_at)
 		if not turns:
-			person.infection_marker.text = "已感染 · %ds" % int(ceil(person.turn_at - clock))
 			continue
-		if is_instance_valid(person.infection_marker):
-			person.infection_marker.queue_free()
-		person.infection_marker = null
 		person.turn_at = 0.0
 		if present and not body.get("dead"):
 			body.call("_die")
@@ -900,7 +888,7 @@ func snapshot(networked := false) -> Dictionary:
 		members.append({"net_id": _net_id(net_game, person.body)})
 		if person.turn_at > 0.0:
 			infected.append({"id": person.id, "seconds": maxi(0, ceili(float(person.turn_at) - clock)),
-				"net_id": _net_id(net_game, person.body)})
+				"net_id": _unit_ref(net_game,person.body) if is_instance_valid(person.body) else 0})
 		if _active(person.body): alive += 1
 	for zombie in _zombies:
 		if zombie.shout>clock and _active(zombie.body):

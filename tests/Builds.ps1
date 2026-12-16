@@ -40,6 +40,15 @@ $module = Import-Module (Join-Path $PSScriptRoot '../manager/ModManager.psm1') -
         $reachedLoader = $false
         try { Install-ManagerFolder $source $manifest $games[0] } catch { $reachedLoader = $_ -match 'complete manager ZIP' }
         if (-not $reachedLoader) { throw 'Old updater blocked the new manager build' }
+        # A registered Steam EA path can receive an engine hotfix without a manager release.
+        function Find-DefiladeGames([switch]$Details) {
+            [pscustomobject]@{Path=$games[0];AppId='5246700'}
+            [pscustomobject]@{Path=$games[1];AppId='5592220'}
+        }
+        [IO.File]::WriteAllText("$($games[0])/Defilade.exe",'new Steam EA engine')
+        $reachedLoader=$false
+        try { Install-ManagerFolder $source $manifest $games[0] } catch { $reachedLoader = $_ -match 'complete manager ZIP' }
+        if (!$reachedLoader) { throw 'Registered Steam update blocked' }
         $denied = $false
         try { Assert-ModBuild @{game_sha256=$ea} (Get-GameBuild $games[0]) } catch { $denied = $_ -match 'Incompatible' }
         if (-not $denied) { throw 'PCK update admitted an old mod' }
@@ -82,6 +91,7 @@ $module = Import-Module (Join-Path $PSScriptRoot '../manager/ModManager.psm1') -
         $unknown = 'b' * 64
         $target = @{game_app_id=5246700;game_version='0.1.10'}
         foreach ($case in @(
+            @('>=0.1.9',$true),@('>=0.1.10',$true),@('>=0.1.11',$false),@('>=',$false),@('>= 0.1.9',$false),
             @('*',$true),@('0.1.9 || 0.1.10',$true),@('0.1.9 || 0.1.11',$false),
             @('>=0.1.9 <=0.1.10',$true),@('>=0.1.9 <0.1.10',$false),@('>=0.1.10 <0.2.0',$true),
             @('0.1.10 || invalid',$false),@('0.1.010',$false),@('',$false),@('>=0.2.0 <=0.1.1',$false)
@@ -91,6 +101,15 @@ $module = Import-Module (Join-Path $PSScriptRoot '../manager/ModManager.psm1') -
             $ok = $true
             try { Assert-ModBuild $pkg $unknown $target } catch { $ok=$false }
             if ($ok -ne $allow) { throw "Wrong eligibility for rule '$rule'" }
+        }
+        $pkg.game_versions='>=0.1.238'
+        foreach ($v in '0.1.238','0.1.241','0.2.0','1.0.0','10.20.30') {
+            Assert-ModBuild $pkg $unknown @{game_app_id=5246700;game_version=$v} -ReleaseRow
+        }
+        foreach ($v in '0.1.237','0.1.9','0.1.0238','', '1.0.0-beta') {
+            $denied=$false
+            try { Assert-ModBuild $pkg $unknown @{game_app_id=5246700;game_version=$v} } catch { $denied=$true }
+            if (!$denied) { throw "Accepted $v below floor or malformed" }
         }
         $pkg.game_versions='*'
         foreach ($hash in $unknown,$script:Catalog.demo_hash) {

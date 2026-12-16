@@ -1,11 +1,11 @@
 {
   "metadata": {
     "id": "defilade_zombie_survival",
-    "version": "0.18.0",
+    "version": "0.19.0",
     "title": "僵尸求生",
     "game_edition": "抢先体验",
     "game_app_id": 5246700,
-    "game_versions": ">=0.1.238 <=0.1.239",
+    "game_versions": ">=0.1.238",
     "game_version": "0.1.239",
     "steam_build_id": 27417096,
     "game_sha256": "715d46b6dae6ab18f26589eedf69af5a17c68b9b952bcd7109ee54ce87bfa7a6",
@@ -17,9 +17,9 @@
     "requires": [
       "defilade_play_modes"
     ],
-    "description": "需要玩法扩展 1.5.0。单人或双人合作防守。Steam 房主在「对局 → 游戏」切到「僵尸求生」，在同一栏选择我方阵营、迷雾和尸潮设置。也支持原版直连。",
+    "description": "需要玩法扩展 1.5.1。单人或双人合作防守。Steam 房主在「对局 → 游戏」切到「僵尸求生」，在同一栏选择我方阵营、迷雾和尸潮设置。也支持原版直连。",
     "minimum_versions": {
-      "defilade_play_modes": "1.5.0"
+      "defilade_play_modes": "1.5.1"
     }
   },
   "third_party_notice": "CC0 音效来源  artisticdude (CC0)、saturn91 (CC0)、Darsycho (CC0)、AntumDeluge (CC0)、StarNinjas (CC0)、Fantozzi (CC0)\n"

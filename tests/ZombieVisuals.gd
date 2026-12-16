@@ -33,6 +33,28 @@ func _run() -> void:
 	for i in 26: await get_tree().process_frame
 	# Run after the match loads in an isolated client, with the normal soldier assets.
 	get_tree().paused=true
+	var fx=mod.get("_field").fx
+	var sample={"finished":false,"pools":[],"spores":[]}
+	for i in 12:
+		sample.pools.append({"at":Vector3(i,0,0),"from":Vector3(i,0,10),"start":0.0,"end":9.0})
+	for i in 8:
+		sample.spores.append({"at":Vector3(i,9,0),"from":Vector3(i,2,10),"start":0.0,"release":.9,"end":1.8,"hit":i%2==0,"radius":4.0})
+	fx.sync(sample)
+	for t in [.1,1.4,1.96,3.0,8.9]:
+		fx.animate(sample,t)
+		if fx._puddles.size()!=12 or fx._n>384 or fx._m>120 or (t>1.0 and (fx._n==0 or fx._m==0)):
+			_fail("particle counts at "+str(t))
+			return
+		for i in fx._n:
+			if not fx._drops.get_instance_transform(i).is_finite():
+				_fail("invalid particle transform")
+				return
+	sample.finished=true
+	fx.sync(sample)
+	if not fx._puddles.is_empty() or fx._drops.visible_instance_count!=0 or fx._mist.visible_instance_count!=0:
+		_fail("stale effects")
+		return
+	print("[probe] PASS acid and airborne spore phases, budget and cleanup")
 	var group:=[]
 	for role in 15:
 		sim._spawn_zombie(Vector3(role,0,-101),1,Vector3.INF,false,role)
