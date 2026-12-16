@@ -11,6 +11,8 @@ var _net: Script
 var _battle_type: Script
 var _grounds: Script
 var _config: Script
+const TRAINER_API := &"defilade_match_trainer_v1"
+var _trainer: RefCounted
 var _catalog: Node
 var _game: Node
 var _run: Node
@@ -86,6 +88,13 @@ func _process(delta: float) -> void:
 	if not is_instance_valid(_catalog) and Engine.has_meta(PLAY_MODES):
 		_catalog = Engine.get_meta(PLAY_MODES) as Node
 		_catalog.call("register", MODE_TAG, self, MODE_TITLES)
+	var api: RefCounted = Engine.get_meta(TRAINER_API) if Engine.has_meta(TRAINER_API) else null
+	if api != _trainer:
+		if _trainer:
+			_trainer.call("unregister", MODE_TAG, self)
+		_trainer = api
+		if _trainer:
+			_trainer.call("register", MODE_TAG, self, "mode")
 	var config: Object = current.get("cfg")
 	if is_instance_valid(_game) and (current != _game or current.get("_menu_backdrop")
 			or config == null or not config.has_meta(MODE_TAG) and (_coop == null or not _coop.is_survival_config(config))):
@@ -114,11 +123,53 @@ func _offline() -> bool:
 
 
 func _exit_tree() -> void:
+	if _trainer:
+		_trainer.call("unregister", MODE_TAG, self)
 	_restore_banner()
 	_restore_help()
 	_restore_economy()
 	if is_instance_valid(_catalog):
 		_catalog.call("unregister", MODE_TAG, self)
+
+
+# The trainer is optional. Only survivors own seats in this scenario.
+func trainer_seats(_current: Node) -> Array:
+	var result := []
+	if is_instance_valid(_run):
+		for seat in _run._player_count:
+			if not _run._departed.has(seat):
+				result.append(Vector2i(0, seat))
+	return result
+
+
+func trainer_actions(game: Node) -> Dictionary:
+	if not is_instance_valid(_coop) or not _coop.is_survival_config(game.get("cfg")):
+		return {}
+	if not _net.call("is_client") and (not is_instance_valid(_run) or _run.finished or _game != game):
+		return {}
+	return {
+		"small": ["补给 +250", "seat"],
+		"large": ["补给 +1000", "seat"],
+		"men": ["人力 +5", "seat"],
+		"ammo": ["基地弹药 +10（全队）", "team"]
+	}
+
+
+func trainer_apply(game: Node, key: String, team: int, seat: int) -> String:
+	if not trainer_actions(game).has(key) or not trainer_seats(game).has(Vector2i(team, seat)) or not (_offline() or _coop.ready_to_play()):
+		return "等待防守队员就绪"
+	var supply: Node = game.get("supply")
+	match key:
+		"small", "large":
+			supply.credit(team, 250.0 if key == "small" else 1000.0, seat)
+		"men":
+			supply.credit_men(team, 5.0, seat)
+		"ammo":
+			var base := _run._nearest_base(_run.defense.origin) as Node3D
+			if not is_instance_valid(base):
+				return "没有可用的基地"
+			_run._store_ammo(base, 10)
+	return trainer_actions(game)[key][0]
 
 
 func launch_solo(option: int, map: int, menu: CanvasLayer) -> bool:

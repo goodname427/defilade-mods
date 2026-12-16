@@ -1,7 +1,7 @@
 {
   "metadata": {
     "id": "defilade_match_trainer",
-    "version": "1.2.4",
+    "version": "1.3.0",
     "title": "对局修改器",
     "game_edition": "抢先体验",
     "game_app_id": 5246700,
@@ -15,6 +15,6 @@
     ],
     "distribution": "github",
     "requires": [],
-    "description": "单人和原版双人直连 RTS 对局中，点左上角「修改器」调整补给、人力和票数。联机需双方同意，由房主为双方发放。"
+    "description": "对局左上角打开，暂停时也可用。可单选或多选席位，按玩法提供人员恢复、资源等操作。联机需全员同意，由房主操作。支持模组扩展。"
   }
 }
