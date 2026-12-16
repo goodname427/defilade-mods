@@ -459,7 +459,8 @@ func _show_remote(game: Node, delta: float) -> void:
 	if _next_ui <= 0.0:
 		_next_ui = 0.2
 		_render(_view)
-		_sync_remote_markers()
+		if not snapshot.finished:
+			_sync_remote_markers()
 
 
 func _clear_match() -> void:
@@ -705,7 +706,33 @@ func _restore_banner() -> void:
 	_banner = null
 
 
+func _present_result(snapshot: Dictionary) -> void:
+	if is_instance_valid(_result):
+		return
+	if is_instance_valid(_help):
+		_help.call("close")
+	if is_instance_valid(_field):
+		_field.call("dispose")
+		_field = null
+	_night_tint.hide()
+	var script := load(get_script().resource_path.get_base_dir().path_join("debrief.gd")) as Script
+	if not script or not script.can_instantiate():
+		return
+	_result = script.new()
+	_result.set("game", _game)
+	add_child(_result)
+	_result.layer = layer + 1
+	_result.connect("menu_pressed", _return_to_menu)
+	_result.call("present", snapshot)
+	if is_instance_valid(_banner):
+		_banner.hide()
+
+
 func _render(snapshot: Dictionary) -> void:
+	# Results do not depend on the in-match town counter or map HUD.
+	if snapshot.finished:
+		_present_result(snapshot)
+		return
 	_update_help(snapshot)
 	if not is_instance_valid(_field):
 		_field = preload("field_hud.gd").new()
@@ -751,20 +778,6 @@ func _render(snapshot: Dictionary) -> void:
 		title = "第 %s 波 · %s · %d 秒后" % [wave,d.theme,d.seconds]
 	var seconds := int(snapshot.clock if d.endless else snapshot.remaining)
 	var countdown := "%02d:%02d" % [int(seconds / 60.0), seconds % 60]
-	if snapshot.finished:
-		title = "胜利" if snapshot.won else "失败"
-		countdown = ""
-		if not is_instance_valid(_result):
-			if is_instance_valid(_help):_help.call("close")
-			var script:=load(get_script().resource_path.get_base_dir().path_join("debrief.gd")) as Script
-			if script!=null and script.can_instantiate():
-				_result=script.new()
-				_result.set("game",_game)
-				add_child(_result)
-				_result.layer=layer+1
-				_result.connect("menu_pressed",_return_to_menu)
-				_result.call("present",snapshot)
-				_banner.hide()
 	if _banner.get("_title") != title or _banner.get("_clock") != countdown:
 		_banner.set("_title", title)
 		_banner.set("_clock", countdown)

@@ -90,7 +90,7 @@ func ready_to_play() -> bool:
 
 func _send_snapshot(run: Node) -> void:
 	var state: Dictionary = run.snapshot(true)
-	if not ready_to_play():
+	if not state.finished and not ready_to_play():
 		state.status = "等待队友完成加载。"
 	var packet := StreamPeerBuffer.new()
 	packet.put_u8(STATE_PACKET)

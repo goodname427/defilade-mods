@@ -128,6 +128,7 @@ var people: Array[Dictionary] = []
 var _people_by_body: Dictionary = {}
 var vehicles: Array[Dictionary] = []
 var finished := false
+var _summary := {}
 var won := false
 var status := ""
 var _rng := RandomNumberGenerator.new()
@@ -840,6 +841,14 @@ func _finish(success: bool, reason: String) -> void:
 	won = success
 	finished = true
 	status = reason
+	# Freeze the report at the verdict. The world can keep moving while the
+	# camera settles, and a full late-game snapshot may exceed the packet cap.
+	_summary = {
+		"seed": int(game.get("cfg").get("map_seed")), "party": _player_count,
+		"clock": clock, "defense": {"origin": defense.origin},
+		"options": {"endless": options.endless}, "report": threats.stats(self),
+		"finished": true, "won": won, "status": status
+	}
 	for zombie in _zombies:
 		if _active(zombie.body):
 			zombie.body.call("halt")
@@ -881,6 +890,8 @@ static func _unit_ref(net_game: Node, body: Node3D) -> int:
 
 
 func snapshot(networked := false) -> Dictionary:
+	if finished:
+		return _summary
 	var transports: Array[Dictionary] = []
 	var members: Array[Dictionary] = []
 	var zombie_visuals := PackedInt32Array()
@@ -912,7 +923,7 @@ func snapshot(networked := false) -> Dictionary:
 				zombie_visuals.push_back(zombie.serial)
 	return {"seed": int(game.get("cfg").get("map_seed")), "clock": clock, "remaining": maxi(0, ceili(_deadline() - clock)), "day": day_number(), "night": is_night(), "ammo": ammo, "capacity": _settings.get("fob_ammo_max"),
 		"weather":defense.weather(),"blood":defense.blood(),"pools":threats.hazards(),"spores":threats.sky_view(),"remains":pressure.marks(options.remains!=0),
-		"report":threats.stats(self) if finished else {},"party":_player_count,
+		"party":_player_count,
 		"defense": defense.view(self), "vehicles": transports, "members": members, "zombie_visuals": zombie_visuals,
 		"alive": alive, "infected": infected, "calls":calls, "options": options.duplicate(),
 		"finished": finished, "won": won, "status": status}
