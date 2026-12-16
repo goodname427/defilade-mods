@@ -4,6 +4,7 @@ const ZombieVisual := preload("zombie_visual.gd")
 
 const T := preload("strains.gd")
 var pressure := preload("pressure.gd").new()
+var avoidance := preload("avoidance.gd").new()
 var threats := preload("threats.gd").new()
 var defense := preload("waves.gd").new()
 var _departed := {}
@@ -413,6 +414,7 @@ func tick(delta: float) -> void:
 		return
 	_supply.get("_had_base").erase(0)
 	clock += delta
+	avoidance.resume(self)
 	defense.resolve_strikes(self)
 	pressure.move(self,delta)
 	threats.animate(self)
@@ -446,6 +448,7 @@ func tick(delta: float) -> void:
 		else:
 			_spawn_zombie(arrival.at, arrival.wave_id, arrival.rally,arrival.get("rise",false),arrival.get("role",0))
 	_update_zombies()
+	avoidance.update(self)
 	_check_goal()
 
 
@@ -825,10 +828,15 @@ func _check_goal() -> void:
 		_finish(true, "撑到了最后")
 
 
+func _exit_tree() -> void:
+	avoidance.resume(self,true)
+
+
 func _finish(success: bool, reason: String) -> void:
 	threats.reap(self)
 	threats.next_scan=0
 	threats.survey(self)
+	avoidance.resume(self,true)
 	won = success
 	finished = true
 	status = reason

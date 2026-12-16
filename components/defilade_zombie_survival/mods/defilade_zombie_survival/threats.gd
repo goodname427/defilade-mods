@@ -2,6 +2,7 @@ extends RefCounted
 
 const T := preload("strains.gd")
 const V := preload("zombie_visual.gd")
+const ACID_RADIUS := 3.75
 var acid: Array[Dictionary] = []
 var flights := {}
 var grid := {}
@@ -301,7 +302,7 @@ func pools(sim) -> void:
 		if sim.clock<a.next:continue
 		a.next=sim.clock+.85
 		for p in sim.people:
-			if sim._active(p.body) and p.body.get("carrier")==null and p.body.global_position.distance_to(a.at)<3.75:
+			if sim._active(p.body) and p.body.get("carrier")==null and p.body.global_position.distance_to(a.at)<ACID_RADIUS:
 				p.body.call("take_damage",5.0*a.power,a.source if is_instance_valid(a.source) else null)
 
 
