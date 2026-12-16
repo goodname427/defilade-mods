@@ -168,11 +168,11 @@ func begin(world: Node, seed_value: int, players := 1, match_options := {}) -> b
 	var spawn: Vector3 = arena.get("spawns")[0]
 	_forward = Vector3(-spawn.x, 0.0, -spawn.z).normalized()
 	_side = _forward.cross(Vector3.UP).normalized()
-	var home := _ground(spawn + _forward * 20.0)
 	_supply = game.get("supply")
 	var headquarters := _nearest_base(spawn)
 	if not is_instance_valid(headquarters):
 		return false
+	var home := _ground(-_forward * 20.0)
 	for base in _supply.get("fobs"):
 		if _usable_base(base):
 			base.set("ammo", 0.0)
@@ -219,13 +219,13 @@ func begin(world: Node, seed_value: int, players := 1, match_options := {}) -> b
 	if people.size() < 4:
 		return false
 	_update_vehicles()
-	defense.setup(self, headquarters.global_position)
+	defense.setup(self, Vector3.ZERO)
 	threats.survey(self)
 	var relief_type := load(get_script().resource_path.get_base_dir().path_join("relief.gd")) as Script
 	if relief_type == null or not relief_type.can_instantiate(): return false
 	relief = relief_type.new()
 	relief.call("install", self)
-	game.call("look_at_ground", home)
+	game.call("look_at_ground", defense.origin)
 	return true
 
 
@@ -910,7 +910,7 @@ func snapshot(networked := false) -> Dictionary:
 				zombie_visuals.push_back(zombie.variant)
 				zombie_visuals.push_back(animation)
 				zombie_visuals.push_back(zombie.serial)
-	return {"seed": match_seed, "clock": clock, "remaining": maxi(0, ceili(_deadline() - clock)), "day": day_number(), "night": is_night(), "ammo": ammo, "capacity": _settings.get("fob_ammo_max"),
+	return {"seed": int(game.get("cfg").get("map_seed")), "clock": clock, "remaining": maxi(0, ceili(_deadline() - clock)), "day": day_number(), "night": is_night(), "ammo": ammo, "capacity": _settings.get("fob_ammo_max"),
 		"weather":defense.weather(),"blood":defense.blood(),"pools":threats.hazards(),"spores":threats.sky_view(),"remains":pressure.marks(options.remains!=0),
 		"report":threats.stats(self) if finished else {},"party":_player_count,
 		"defense": defense.view(self), "vehicles": transports, "members": members, "zombie_visuals": zombie_visuals,

@@ -4,6 +4,7 @@ extends Node
 const KEY := "dpm_game"
 const CONFIRM := "dpm_ready"
 const BASE := "SKIRMISH RTS"
+var _maps := preload("maps.gd").new()
 var _games: Script
 var _rts: Script
 var _host: Script
@@ -34,6 +35,8 @@ var _armed_rules := ""
 var _policy := {}
 var _bot_added := ""
 var _bot_lobby := 0
+var _pending_code := ""
+var _previous_cfg: RefCounted
 
 
 func _ready() -> void:
@@ -153,9 +156,16 @@ func _bind_rows() -> void:
 			_replace(rule, _next_preset)
 	if not _rules.is_empty():
 		_inline_settings(_modes[index].host, rule)
+		_maps.read(_modes[index].host, _modes[index].index)
+		_bind_maps.call_deferred()
 	_start = _page.call("primary")
 	_replace(_start, _primary)
 	_status()
+
+
+func _bind_maps() -> void:
+	if is_instance_valid(_page) and is_instance_valid(_lb) and _selected() >= 0 and not _rules.is_empty():
+		_maps.bind_lobby(_page, _lb)
 
 
 func _valid(index: int, preset: int) -> bool:
@@ -280,14 +290,32 @@ func _next_game(original: Callable) -> void:
 	if not _selection.is_empty() and index == 0:
 		index = _modes.size()
 	if index < _modes.size():
+		var awaiting_seed: bool = _lb.rts_data("sgen").is_empty()
 		_fill_opponent()
+		_maps.enter(_lb, _modes[index].host, _modes[index].index)
 		_select(index, 0)
+		if awaiting_seed and _maps.is_generator(_lb) and _maps.valid_lobby(_lb):
+			_settle_generator(_lb.lobby, _selection, _lb.rts_data("sgen"))
 	else:
 		_lb.set_rts_data(KEY, "")
+		_maps.leave(_lb)
 		if _bot_lobby == _lb.lobby and not _bot_added.is_empty() and _lb.rts_data("sbot") == _bot_added:
 			_lb.set_rts_data("sbot", "")
 		_bot_added = ""
 		original.call()
+
+
+# On first opening RTS the game queues a random seed after rebuilding the card.
+# Keep the selected preset if that write overtakes a fast switch to a provider.
+func _settle_generator(room: int, key: String, code: String) -> void:
+	if code.is_empty():
+		return
+	await get_tree().process_frame
+	await get_tree().process_frame
+	if not is_instance_valid(_lb) or _lb.lobby != room or not _lb.i_am_owner() or _lb.state != "open":
+		return
+	if key == _selection and _maps.is_generator(_lb) and not _maps.valid_lobby(_lb):
+		_lb.set_rts_data("sgen", code)
 
 
 func _select(index: int, preset: int, packed := "") -> void:
@@ -315,6 +343,8 @@ func _confirmation() -> String:
 func _blocked() -> String:
 	if _rules.is_empty() or not _valid(_selected(), _selection.get_slice(":", 1).to_int()):
 		return "需相同玩法版本"
+	if not _maps.valid_lobby(_lb):
+		return "需选择兼容地图"
 	if _lb.members.size() != 2:
 		return "需两名玩家"
 	var layout: Vector2i = _policy.get("layout", Vector2i(2,2))
@@ -375,6 +405,7 @@ func _primary(native: Callable) -> void:
 		return
 	# This provider lives in the game process. Let NetGame choose its
 	# built-in in-process path only for the synchronous starting signal.
+	_watch_map()
 	var saved: bool = _split.get("on")
 	_split.set("on", false)
 	native.call()
@@ -383,8 +414,50 @@ func _primary(native: Callable) -> void:
 		_close()
 
 
+# RtsLobby installs the new config during loading. A regular _process may run
+# after terrain creation. Observe this transition only for the armed owner.
+func _watch_map() -> void:
+	if not _provider.has_method("configure_lobby_map") or not _maps.is_generator(_lb):
+		return
+	_pending_code = _lb.rts_data("sgen")
+	if _pending_code.is_empty():
+		return
+	_previous_cfg = get_tree().current_scene.get("cfg")
+	get_tree().node_removed.connect(_configure_map)
+	get_tree().node_added.connect(_configure_map)
+	get_tree().process_frame.connect(_configure_map)
+
+
+func _configure_map(_node: Node = null) -> void:
+	var game := get_tree().current_scene
+	if not is_instance_valid(game):
+		return
+	var cfg := game.get("cfg") as RefCounted
+	if not cfg or cfg == _previous_cfg or cfg.get("mapgen") != _pending_code:
+		return
+	var code := _pending_code
+	_stop_watching()
+	if not is_instance_valid(_provider) or not is_instance_valid(_lb):
+		return
+	if _lb.lobby != _armed_lobby or not _lb.i_am_owner() or _armed_key != _selection:
+		return
+	if _lb.rts_data("sgen") == code:
+		_provider.call("configure_lobby_map", cfg, code)
+
+
+func _stop_watching() -> void:
+	if _pending_code.is_empty():
+		return
+	_pending_code = ""
+	_previous_cfg = null
+	get_tree().node_removed.disconnect(_configure_map)
+	get_tree().node_added.disconnect(_configure_map)
+	get_tree().process_frame.disconnect(_configure_map)
+
+
 func _process(_delta: float) -> void:
 	if not is_instance_valid(_lb):
+		_stop_watching()
 		return
 	if not _modes.is_empty() and _lb.in_lobby() and _lb.state == "open" and Time.get_ticks_msec() >= _check_at:
 		_check_at = Time.get_ticks_msec()+350
@@ -395,6 +468,7 @@ func _process(_delta: float) -> void:
 			_sync_rules()
 			_status()
 	if not is_instance_valid(_provider):
+		_stop_watching()
 		return
 	if _lb.lobby != _armed_lobby or not _lb.in_lobby() or _selection != _armed_key:
 		_close()
@@ -420,6 +494,7 @@ func _process(_delta: float) -> void:
 			return
 	elif not _net.call("is_client") or session.stage != live:
 		return
+	_stop_watching()
 	_launched = true
 	_running = _provider.call("launch_lobby", game, session, host, _rules)
 	if not _running:
@@ -427,7 +502,8 @@ func _process(_delta: float) -> void:
 
 
 func _close() -> void:
-	if is_instance_valid(_provider):
+	_stop_watching()
+	if is_instance_valid(_provider) and _provider.is_inside_tree():
 		_provider.call("room_close")
 	_provider = null
 	_running = false

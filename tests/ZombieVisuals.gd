@@ -23,7 +23,7 @@ func _run() -> void:
 	game.set("reports_asked", true)
 	for i in 45: await get_tree().process_frame
 	mod.call("set_match_options", {"prep":120, "starting_transports":0, "map_transports":0})
-	if not await mod.call("_start_match", 974204, 1, {"id":0, "size":0, "code":""}):
+	if not await mod.call("_start_match", 974204, 1, {"id":11, "size":0, "code":mod.map_policy(1).gen_codes[1]}):
 		_fail("winter map")
 		return
 	var sim = mod.get("_run")

@@ -19,6 +19,7 @@ var _approved := false
 var _request := ""
 var _provider: Node
 var _map := {}
+var _maps := preload("maps.gd").new()
 var _loading := false
 var _playing := false
 var _old := {}
@@ -240,6 +241,8 @@ func track_start(button: Button) -> void:
 
 
 func configure_match_map(cfg: RefCounted, _teams: int) -> bool:
+	if _map.is_empty() or not _maps.accepts(_map.id, _map.size, _map.code):
+		return false
 	load("res://scripts/ui/map_pick.gd").call("configure", cfg, _map.id, _map.size, _map.code)
 	return true
 
@@ -250,6 +253,9 @@ func launch(provider: Node, option: int, map: int) -> void:
 	var mode: Dictionary = _modes[_index-1]
 	var clients: Dictionary = _session.clients
 	if mode.host != provider or mode.index != option or clients.size() != 1 or clients.get(_peer, {}).get("stage") != _waiting:
+		return
+	_maps.read(provider, option)
+	if not _maps.accepts(map, int(_menu.get("map_size")), str(_menu.get("gen_code"))):
 		return
 	if not provider.call("room_prepare", _session):
 		_start.text = "玩法初始化失败"
@@ -300,6 +306,7 @@ func _reset() -> void:
 		if _session.clients.has(_peer) and _session.clients[_peer].stage == _net.get_script_constant_map().Stage.CONNECTING:
 			_session.clients[_peer].stage = _waiting
 	_old.clear()
+	_map.clear()
 	_index = 0
 	_peer = 0
 	_approved = false

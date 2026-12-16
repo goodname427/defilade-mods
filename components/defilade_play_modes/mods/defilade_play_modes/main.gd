@@ -17,6 +17,7 @@ var _starting := false
 var room: Node
 var _lobby: Node
 var _hosting := false
+var _maps := preload("maps.gd").new()
 
 func _ready() -> void:
 	if not preload("compatibility.gd").supports_current_game():
@@ -56,6 +57,7 @@ func _process(_delta: float) -> void:
 	if not is_instance_valid(menu):
 		return
 	if menu != _menu:
+		_maps.finish()
 		_menu = menu
 		_cards.clear()
 		_saved.clear()
@@ -126,7 +128,9 @@ func _choose(host: Node, option: int, _title: String, hosting := false) -> void:
 	_selected = host
 	_hosting = hosting
 	_option = option
+	_maps.begin(_menu, host, option)
 	_menu.call("_on_play")
+	_maps.filter_maps()
 	var page: VBoxContainer = _menu.get("_side_page")
 	var policy: Dictionary = host.call("match_policy", option) if host.has_method("match_policy") else {}
 	var skip: Array = policy.get("solo_hide", [])
@@ -213,6 +217,7 @@ func _sync_side() -> void:
 	var page: Control = _menu.get("_side_page")
 	if not page.is_visible_in_tree():
 		return
+	_maps.summary()
 	var buttons: Array = _menu.get("_buttons")
 	var before := buttons.duplicate()
 	buttons.clear()
@@ -248,6 +253,7 @@ func _restore(single: Control) -> void:
 		if is_instance_valid(extra):
 			extra.hide()
 			extra.queue_free()
+	_maps.finish()
 	_custom = null
 	_preset = null
 	_selected = null
@@ -257,6 +263,8 @@ func _start() -> void:
 	if _starting or not is_instance_valid(_selected):
 		return
 	var map := int(_menu.get("map_idx"))
+	if not _maps.accepts(map, int(_menu.get("map_size")), str(_menu.get("gen_code"))):
+		return
 	if _menu.call("size_locked", map, int(_menu.get("map_size"))):
 		return
 	if _hosting:

@@ -46,7 +46,7 @@ func _test(game) -> bool:
 			help.close()
 	else:
 		var mod = get_tree().root.find_child("Mod*_defilade_zombie_survival", false, false)
-		if not mod or not await mod._start_match(974204, 1, {"id":0, "size":0, "code":""}):
+		if not mod or not await mod._start_match(974204, 1, {"id":11, "size":0, "code":mod.map_policy(1).gen_codes[0]}):
 			return false
 		sim = mod._run
 		await _wait(1)

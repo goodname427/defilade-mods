@@ -1,7 +1,7 @@
 {
   "metadata": {
     "id": "defilade_zombie_survival",
-    "version": "0.21.0",
+    "version": "0.22.0",
     "title": "僵尸求生",
     "game_edition": "抢先体验",
     "game_app_id": 5246700,
@@ -17,9 +17,9 @@
     "requires": [
       "defilade_play_modes"
     ],
-    "description": "需要玩法扩展 1.5.1。单人或双人合作防守，在原版对局中选择僵尸求生。可选装修改器 1.3.0 及以上，追加补给、人力和基地弹药。",
+    "description": "需要玩法扩展 1.6.0。单人或双人合作，在草地、雪地或沙漠的中央基地抵御尸潮。可选装修改器 1.3.0 及以上，追加补给、人力和基地弹药。",
     "minimum_versions": {
-      "defilade_play_modes": "1.5.1"
+      "defilade_play_modes": "1.6.0"
     }
   },
   "third_party_notice": "CC0 音效来源  artisticdude (CC0)、saturn91 (CC0)、Darsycho (CC0)、AntumDeluge (CC0)、StarNinjas (CC0)、Fantozzi (CC0)\n"

@@ -68,31 +68,48 @@ func _plan(sim, wave: int) -> void:
 	# Choose the least guarded of several approaches, varying sides between waves.
 	pattern=T.plan(sim,wave)
 	approaches.clear()
-	var candidates := []
+	var candidates := {}
 	for i in 12:
 		var direction: Vector3 = sim._forward.rotated(Vector3.UP, TAU * i / 12.0)
 		var start: Vector3 = sim._ground(origin + direction * 89.0)
 		var distance := origin.distance_to(start)
 		if distance < 62.0:
 			continue
-		var score: float = sim._rng.randf_range(0.0, 2.8) + (4.0 if i == last_side else 0.0)
+		var score: float = sim._rng.randf_range(0.0, 2.8)
+		if last_side >= 0 and posmod(i - last_side, 12) in [0, 1, 11]:
+			score += 4.0
 		for p in sim.people:
 			if not sim._active(p.body):
 				continue
 			var offset: Vector3 = sim._position(p.body) - origin
 			if offset.length() > 9 and offset.normalized().dot(direction) > .75:
 				score += .36
-		candidates.append({"point":start, "side":i, "score":score})
-	candidates.sort_custom(func(a,b):return a.score < b.score)
+		candidates[i] = {"point":start, "score":score}
+	if candidates.is_empty():
+		approaches.append(sim._ground(origin + sim._forward * 80.0))
+		return
+	# Start at a weak sector, then spread the remaining approaches around
+	# the base. Preserve wave size, cadence and the directional warning.
 	var lanes := 1 if wave < 3 else (2 if wave < 6 else 3)
-	if (not endless and wave==total) or pattern.theme==3: lanes = 3
-	for item in candidates:
-		if approaches.any(func(a):return a.distance_to(item.point) < 52.0):
-			continue
-		if approaches.is_empty(): last_side = item.side
-		approaches.append(item.point)
-		if approaches.size() >= lanes: break
-	if approaches.is_empty(): approaches.append(sim._ground(origin + sim._forward * 80.0))
+	if (not endless and wave == total) or pattern.theme == 3:
+		lanes = 4
+	for lane in lanes:
+		if candidates.is_empty():
+			break
+		var best := -1
+		var best_score := INF
+		var target := last_side + roundi(12.0 * lane / lanes)
+		for side: int in candidates:
+			var error := absi(posmod(side - target + 6, 12) - 6) if lane else 0
+			var score: float = candidates[side].score + error * 8.0
+			if score < best_score:
+				best = side
+				best_score = score
+		if lane == 0:
+			last_side = best
+		approaches.append(candidates[best].point)
+		for nearby in [best - 1, best, best + 1]:
+			candidates.erase(posmod(nearby, 12))
 
 
 func _give(sim, supply: int, ammo: int, men: int) -> void:

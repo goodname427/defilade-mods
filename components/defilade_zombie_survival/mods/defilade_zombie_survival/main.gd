@@ -1,5 +1,19 @@
 extends "survival.gd"
 
+func map_policy(_option: int) -> Dictionary:
+	return _defense_map.policy()
+
+
+func map_preview(_option: int, code: String) -> Texture2D:
+	return _defense_map.preview(code)
+
+
+func configure_lobby_map(cfg: RefCounted, code: String) -> void:
+	if _defense_map.configure(cfg, code):
+		cfg.set_meta(MODE_TAG, true)
+		_arm_map()
+
+
 func room_version() -> String:
 	return preload("compatibility.gd").MOD_VERSION
 
@@ -9,7 +23,10 @@ func room_hint() -> String:
 
 
 func room_prepare(session: Node) -> bool:
-	return _coop.open(session)
+	if not _coop.open(session):
+		return false
+	_arm_map()
+	return true
 
 
 func room_close() -> void:
@@ -65,7 +82,7 @@ func launch_lobby(game: Node, session: Node, hosting: bool, rules: Dictionary) -
 	# Steam has already built and synchronised the original map and seats.
 	# Never replace that match, initiate a second connection or change its seed.
 	var cfg: Object = game.get("cfg")
-	if not cfg or cfg.mode != _config.get_script_constant_map().Mode.RTS or cfg.infantry or rules.is_empty():
+	if not _defense_map.matches(cfg) or cfg.mode != _config.get_script_constant_map().Mode.RTS or cfg.infantry or rules.is_empty():
 		return false
 	cfg.set_meta(MODE_TAG, true)
 	if not hosting:
@@ -74,4 +91,4 @@ func launch_lobby(game: Node, session: Node, hosting: bool, rules: Dictionary) -
 		return false
 	_coop.begin({1:0, session.clients.keys()[0]:1})
 	_set_survival_economy()
-	return _begin_survival(game, int(cfg.map_seed), 2, rules)
+	return _begin_survival(game, randi_range(1, 999999), 2, rules)

@@ -7,6 +7,7 @@ const MODE_TAG := &"defilade_zombie_survival"
 const PLAY_MODES := &"defilade_play_modes"
 const MODE_TITLES: Array[String] = ["僵尸求生"]
 
+var _defense_map := preload("defense_map.gd").new()
 var _net: Script
 var _battle_type: Script
 var _grounds: Script
@@ -123,6 +124,7 @@ func _offline() -> bool:
 
 
 func _exit_tree() -> void:
+	_disarm_map()
 	if _trainer:
 		_trainer.call("unregister", MODE_TAG, self)
 	_restore_banner()
@@ -172,6 +174,36 @@ func trainer_apply(game: Node, key: String, team: int, seat: int) -> String:
 	return trainer_actions(game)[key][0]
 
 
+# Arm only for a survival launch. The guest receives a serialized config
+# without metadata, so also verify the layout and seed before binding.
+func _arm_map() -> void:
+	if not get_tree().node_added.is_connected(_prepare_terrain):
+		get_tree().node_added.connect(_prepare_terrain)
+
+
+func _disarm_map() -> void:
+	if not is_inside_tree():
+		return
+	if get_tree().node_added.is_connected(_prepare_terrain):
+		get_tree().node_added.disconnect(_prepare_terrain)
+
+
+func _prepare_terrain(node: Node) -> void:
+	if node.name != &"Arena" and node.name != &"Supply":
+		return
+	var game := get_tree().current_scene
+	if not game or not _defense_map.matches(game.get("cfg")):
+		return
+	if node == game.get("arena"):
+		node.set("bare_country", true)
+	elif node == game.get("supply") and node.get("game") == null:
+		_disarm_map()
+		var ext := load(get_script().resource_path.get_base_dir().path_join("defense_supply.gd")) as Script
+		if ext and ext.can_instantiate():
+			node.set_script(ext)
+			game.get("arena").get("spawns")[0] = Vector3(0, 0, -24)
+
+
 func launch_solo(option: int, map: int, menu: CanvasLayer) -> bool:
 	if not _offline() or _building or option != 1:
 		return false
@@ -199,20 +231,14 @@ func _start_match(seed_value: int, players: int, map := {}, lobby: Node = null) 
 	var constants := _config.get_script_constant_map()
 	cfg.set("mode", constants.Mode.RTS)
 	cfg.set("sandbox_ground", -1)
-	cfg.set("layout", constants.Layout.COUNTRY)
-	cfg.set("style", constants.Style.GRASS)
-	cfg.set("scale_index", 3)
-	cfg.set("country_size", 0)
-	if not map.is_empty():
-		var map_pick := load("res://scripts/ui/map_pick.gd") as Script
-		map_pick.call("configure", cfg, int(map.id), int(map.size), str(map.code))
-	elif is_instance_valid(lobby) and lobby.has_method("configure_match_map"):
-		var defaults: RefCounted = _config.new()
-		for property in [&"layout", &"style", &"scale_index", &"country_size"]:
-			cfg.set(property, defaults.get(property))
-		if not lobby.call("configure_match_map", cfg, 2):
-			_building = false
-			return false
+	var code := ""
+	if not map.is_empty() and int(map.id) == 11:
+		code = str(map.code)
+	elif is_instance_valid(lobby) and lobby.call("configure_match_map", cfg, 2):
+		code = str(cfg.get("mapgen"))
+	if not _defense_map.configure(cfg, code):
+		_building = false
+		return false
 	cfg.set("auto_battle", false)
 	# Use the native side-page values for both solo and direct co-op.
 	# Steam already applies West's army and fog via RTSLobby.lobby_config.
@@ -229,11 +255,12 @@ func _start_match(seed_value: int, players: int, map := {}, lobby: Node = null) 
 	if players > 1:
 		cfg.call("set_seats", 2, players)
 	var seed_used := seed_value if seed_value >= 0 else randi_range(1, 999999)
-	cfg.set("map_seed", seed_used)
 	cfg.set_meta(MODE_TAG, true)
 	cfg.set_meta(&"defilade_local_simulation", true)
 	_set_survival_economy()
+	_arm_map()
 	await game.call("net_build_match", cfg)
+	_disarm_map()
 	_building = false
 	if not is_instance_valid(game) or game.get("supply") == null:
 		_restore_economy()
@@ -424,6 +451,7 @@ func _show_remote(game: Node, delta: float) -> void:
 		game.get("cfg").set_meta(MODE_TAG, true)
 		_set_survival_economy()
 		_remove_capture_rules(game)
+		game.call("look_at_ground", snapshot.defense.origin)
 	if snapshot.has("capacity"):
 		_economy.set("fob_ammo_max", snapshot.capacity)
 	_view = snapshot
@@ -435,6 +463,7 @@ func _show_remote(game: Node, delta: float) -> void:
 
 
 func _clear_match() -> void:
+	_disarm_map()
 	_restore_banner()
 	_restore_help()
 	_restore_economy()
